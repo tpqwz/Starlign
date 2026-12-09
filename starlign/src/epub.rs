@@ -218,7 +218,7 @@ impl Book {
         total_seconds: f64,
         split: crate::split::Split,
         chapter_mp3: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<ClipPast>> {
         if let Some(parent) = output.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
@@ -227,6 +227,7 @@ impl Book {
         let opf_dir = parent_dir(&self.opf_path);
         let mut replaced: HashMap<String, Vec<u8>> = HashMap::new();
         let mut smils: Vec<(String, String, f64)> = Vec::new();
+        let mut overruns: Vec<ClipPast> = Vec::new();
         let mut kept: Vec<crate::split::Piece> = Vec::new();
         let mut cache = crate::split::Cache::new();
         let mut used_audio = HashSet::new();
@@ -255,7 +256,7 @@ impl Book {
             let smil_dir = parent_dir(&smil_zip);
             let text_rel = url_encode_path(&relative_from(&smil_dir, &chapter.zip_path));
             let duration = chapter_duration(&chapter.spans);
-            let smil = if let Some(plan) = &timed {
+            let (smil, past) = if let Some(plan) = &timed {
                 let windows: Vec<std::ops::Range<usize>> = chapter
                     .spans
                     .iter()
@@ -325,6 +326,7 @@ impl Book {
                     None,
                 )
             };
+            overruns.extend(past);
             smils.push((smil_zip, smil, duration));
         }
         let manifest_ref: &[Track] = if let Some(plan) = &timed {
@@ -397,7 +399,7 @@ impl Book {
             }
         }
         zip.finish()?;
-        Ok(())
+        Ok(overruns)
     }
 }
 
@@ -2037,7 +2039,7 @@ fn render_smil(
     smil_dir: &str,
     opf_dir: &str,
     windows: Option<&[std::ops::Range<usize>]>,
-) -> String {
+) -> (String, Vec<ClipPast>) {
     let seq_id = format!("{}_overlay", href.rsplit('/').next().unwrap_or(href));
     let mut body = String::new();
     body.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
@@ -2052,6 +2054,7 @@ fn render_smil(
         xml_escape(text_rel)
     ));
     let mut pending = Vec::new();
+    let mut past_audio = Vec::new();
     for (index, span) in spans.iter().enumerate() {
         let view: &[Track] = if let Some(windows) = windows {
             let range = windows.get(index).cloned().unwrap_or(0..0);
@@ -2059,6 +2062,9 @@ fn render_smil(
         } else {
             tracks
         };
+        if let Some(past) = clip_past_audio(href, span, view) {
+            past_audio.push(past);
+        }
         let clips = clip_ranges(view, span.start, span.end);
         if clips.is_empty() {
             continue;
@@ -2101,7 +2107,7 @@ fn render_smil(
         }
     }
     body.push_str("</seq></body></smil>");
-    body
+    (body, past_audio)
 }
 
 struct SmilClip {
@@ -2148,6 +2154,75 @@ fn collapse_audio_only(clips: Vec<SmilClip>) -> Vec<SmilClip> {
 
 fn clips_abut(prev: &SmilClip, next: &SmilClip) -> bool {
     prev.audio == next.audio && (next.begin - prev.end).abs() <= 0.05
+}
+
+/// A sentence whose time runs past the audio file that holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipPast {
+    pub href: String,
+    pub id: String,
+    pub start: f64,
+    pub end: f64,
+    pub file: String,
+    pub past_secs: f64,
+}
+
+/// Encoder padding can leave a file a tenth of a second short. A larger miss is reported.
+const CLIP_PAST_TOLERANCE: f64 = 0.15;
+
+fn clip_past_audio(href: &str, span: &OverlaySpan, tracks: &[Track]) -> Option<ClipPast> {
+    if span.kind == SpanKind::AudioOnly || span.end <= span.start {
+        return None;
+    }
+    let mut covered_end = None;
+    let mut file = String::new();
+    for track in tracks {
+        let file_start = track.start_secs();
+        let file_end = file_start + track.duration_secs();
+        if span.end > file_start + 1e-4 && span.start < file_end - 1e-4 {
+            if covered_end.is_none_or(|end: f64| file_end > end) {
+                covered_end = Some(file_end);
+                file = track.epub_name.clone();
+            }
+        }
+    }
+    let (file, past) = match covered_end {
+        Some(file_end) if span.end - file_end > CLIP_PAST_TOLERANCE => (file, span.end - file_end),
+        None => ("(no audio file)".to_string(), span.end - span.start),
+        _ => return None,
+    };
+    Some(ClipPast {
+        href: href.to_string(),
+        id: span.id.clone(),
+        start: span.start,
+        end: span.end,
+        file,
+        past_secs: past,
+    })
+}
+
+/// Visible text of one highlighted element, trimmed for a report line.
+pub fn snippet(xhtml: &str, id: &str) -> String {
+    let Ok(doc) = Document::parse(xhtml) else {
+        return String::new();
+    };
+    let mut found = None;
+    doc.walk(doc.root, &mut |doc, idx| {
+        if found.is_some() || !doc.is_element(idx) {
+            return;
+        }
+        if doc.attr(idx, "id").as_deref() == Some(id) {
+            let text = element_text(doc, idx);
+            found = Some(text.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    });
+    let mut text = found.unwrap_or_default();
+    let count = text.chars().count();
+    if count > 140 {
+        text = text.chars().take(137).collect();
+        text.push_str("...");
+    }
+    text
 }
 
 fn clip_ranges(tracks: &[Track], start: f64, end: f64) -> Vec<(usize, f64, f64)> {
@@ -2197,7 +2272,7 @@ pub fn format_clock(seconds: f64) -> String {
 /// SMIL clip clock in the form ReadBeyond writes: `0:00:13.962`.
 /// Hours are not zero-padded. Minutes and seconds are. The fraction is
 /// milliseconds. There is no `s` suffix.
-fn format_smil_clock(seconds: f64) -> String {
+pub(crate) fn format_smil_clock(seconds: f64) -> String {
     let millis = (seconds.max(0.0) * 1000.0).round() as u64;
     let ms = millis % 1000;
     let total = millis / 1000;
@@ -2538,7 +2613,7 @@ mod tests {
             end: 2.5,
             kind: SpanKind::Matched,
         }];
-        let smil = render_smil(
+        let (smil, _) = render_smil(
             "part.xhtml",
             "../part.xhtml",
             &spans,
@@ -2590,7 +2665,7 @@ mod tests {
                 kind: SpanKind::Matched,
             },
         ];
-        let smil = render_smil(
+        let (smil, _) = render_smil(
             "c.xhtml",
             "../c.xhtml",
             &spans,
@@ -2613,6 +2688,40 @@ mod tests {
         assert_eq!(smil.matches("#c.xhtml-s1").count(), 1, "{smil}");
         assert!(!smil.contains("audio-only"), "{smil}");
         assert!(!smil.contains("s\"/>"), "{smil}");
+    }
+
+    #[test]
+    fn a_snippet_is_the_highlighted_sentence() {
+        let xml = r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p id="s3">—Bill W.</p><p id="s4">Here is the heart.</p></body></html>"#;
+        assert_eq!(snippet(xml, "s3"), "—Bill W.");
+        assert_eq!(snippet(xml, "s4"), "Here is the heart.");
+    }
+
+    #[test]
+    fn a_span_past_the_file_is_reported() {
+        let track = crate::audio::Track {
+            source: std::path::PathBuf::from("tone.m4a"),
+            epub_name: "ch.mp3".into(),
+            media_type: "audio/mpeg".into(),
+            start_sample: 0,
+            samples: crate::audio::SAMPLE_RATE as u64,
+        };
+        let inside = OverlaySpan {
+            id: "s0".into(),
+            start: 0.1,
+            end: 0.9,
+            kind: SpanKind::Matched,
+        };
+        assert!(clip_past_audio("c.xhtml", &inside, &[track.clone()]).is_none());
+        let over = OverlaySpan {
+            id: "s1".into(),
+            start: 0.2,
+            end: 2.0,
+            kind: SpanKind::Interpolated,
+        };
+        let past = clip_past_audio("c.xhtml", &over, &[track]).unwrap();
+        assert_eq!(past.file, "ch.mp3");
+        assert!((past.past_secs - 1.0).abs() < 0.01, "{}", past.past_secs);
     }
 
     #[test]

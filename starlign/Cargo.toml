@@ -1,6 +1,6 @@
 [package]
 name = "starlign"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Alpha. Standalone CTC audiobook aligner. One binary, ONNX Runtime, CUDA when the driver is there."
 license = "MIT"

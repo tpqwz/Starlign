@@ -164,20 +164,35 @@ fn align_loaded(
     let mut excluded: Vec<(i64, i64)> = Vec::new();
     let mut outputs = Vec::new();
     let mut reports = Vec::new();
+    let mut skipped = Vec::new();
+    let mut listen = Vec::new();
+    let mut matched_total = 0usize;
     let mut covered_until = 0.0f64;
     let word_level = opts.granularity == Granularity::Word;
     for source in &sources {
         if source.skip {
             crate::say!("skip {} ({})", source.href, source.skip_reason);
+            skipped.push(SkipNote {
+                href: source.href.clone(),
+                reason: source.skip_reason.clone(),
+            });
             continue;
         }
         let (xhtml, text) = epub::markup_xml(&source.xml, &id_prefix(&source.href), word_level)?;
         if text.letters.len() < 10 {
             crate::say!("skip {} (too little text)", source.href);
+            skipped.push(SkipNote {
+                href: source.href.clone(),
+                reason: "too little text".into(),
+            });
             continue;
         }
         let Some(found) = align_query(&text.letters, emissions, &excluded, opts.drop_unread) else {
             crate::say!("no alignment for {}", source.href);
+            skipped.push(SkipNote {
+                href: source.href.clone(),
+                reason: "no alignment".into(),
+            });
             reports.push(serde_json::json!({
                 "href": source.href,
                 "aligned": false,
@@ -192,6 +207,10 @@ fn align_loaded(
         });
         if !voiced {
             crate::say!("no alignment for {}", source.href);
+            skipped.push(SkipNote {
+                href: source.href.clone(),
+                reason: "no spoken alignment".into(),
+            });
             reports.push(serde_json::json!({
                 "href": source.href,
                 "aligned": false,
@@ -217,6 +236,7 @@ fn align_loaded(
             .iter()
             .filter(|span| span.kind == SpanKind::Matched)
             .count();
+        matched_total += matched;
         crate::say!(
             "{}  confidence {:.2}  {} spans  {:.1}s–{:.1}s",
             source.href,
@@ -225,6 +245,21 @@ fn align_loaded(
             spans.first().map(|span| span.start).unwrap_or(0.0),
             spans.last().map(|span| span.end).unwrap_or(0.0),
         );
+        for span in &spans {
+            let kind = match span.kind {
+                SpanKind::Interpolated => "interpolated",
+                SpanKind::Unmatched => "unmatched",
+                SpanKind::Matched | SpanKind::AudioOnly => continue,
+            };
+            listen.push(ListenNote {
+                href: source.href.clone(),
+                id: span.id.clone(),
+                kind,
+                start: span.start,
+                end: span.end,
+                text: epub::snippet(&xhtml, &span.id),
+            });
+        }
         reports.push(serde_json::json!({
             "href": source.href,
             "aligned": true,
@@ -243,7 +278,7 @@ fn align_loaded(
     if outputs.is_empty() {
         bail!("no chapter aligned. The audio may not contain this text, or --max-seconds cut it off before the chapter.");
     }
-    book.write(
+    let past = book.write(
         &opts.output,
         &outputs,
         &timeline.tracks,
@@ -252,16 +287,142 @@ fn align_loaded(
         opts.split != crate::split::Split::Whole,
     )?;
     crate::say!("wrote {}", opts.output.display());
+    let report_text = format_report(&Report {
+        audio_seconds: timeline.duration_secs(),
+        matched: matched_total,
+        skipped: &skipped,
+        listen: &listen,
+        past: &past,
+    });
+    let beside = report_beside(&opts.output);
+    std::fs::write(&beside, &report_text)
+        .with_context(|| format!("writing {}", beside.display()))?;
+    crate::say!("wrote {}", beside.display());
     if let Some(path) = &opts.reports {
         let report = serde_json::json!({
             "device": device,
             "audio_seconds": timeline.duration_secs(),
+            "skipped": skipped.iter().map(|note| serde_json::json!({
+                "href": note.href,
+                "reason": note.reason,
+            })).collect::<Vec<_>>(),
+            "listen": listen.iter().map(|note| serde_json::json!({
+                "href": note.href,
+                "id": note.id,
+                "kind": note.kind,
+                "start": note.start,
+                "end": note.end,
+                "text": note.text,
+            })).collect::<Vec<_>>(),
+            "past_audio": past.iter().map(|note| serde_json::json!({
+                "href": note.href,
+                "id": note.id,
+                "start": note.start,
+                "end": note.end,
+                "file": note.file,
+                "past_seconds": note.past_secs,
+            })).collect::<Vec<_>>(),
             "chapters": reports,
         });
         std::fs::write(path, serde_json::to_string_pretty(&report)?)?;
         crate::say!("wrote {}", path.display());
     }
     Ok(())
+}
+
+struct SkipNote {
+    href: String,
+    reason: String,
+}
+
+struct ListenNote {
+    href: String,
+    id: String,
+    kind: &'static str,
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+struct Report<'a> {
+    audio_seconds: f64,
+    matched: usize,
+    skipped: &'a [SkipNote],
+    listen: &'a [ListenNote],
+    past: &'a [epub::ClipPast],
+}
+
+fn report_beside(output: &Path) -> PathBuf {
+    let stem = output
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "starlign".into());
+    output.with_file_name(format!("{stem}.report.txt"))
+}
+
+fn format_report(report: &Report<'_>) -> String {
+    let interpolated = report
+        .listen
+        .iter()
+        .filter(|note| note.kind == "interpolated")
+        .count();
+    let unmatched = report.listen.len() - interpolated;
+    let mut out = String::new();
+    out.push_str("Starlign\n\n");
+    out.push_str(&format!(
+        "Audio {audio}. {matched} matched. {interpolated} interpolated. {unmatched} unmatched. {skipped} skipped. {past} clips past the audio.\n",
+        audio = epub::format_smil_clock(report.audio_seconds),
+        matched = report.matched,
+        skipped = report.skipped.len(),
+        past = report.past.len(),
+    ));
+    out.push_str("\nSkipped\n");
+    if report.skipped.is_empty() {
+        out.push_str("  Nothing was skipped.\n");
+    } else {
+        for note in report.skipped {
+            out.push_str(&format!(
+                "  {href}  {reason}\n",
+                href = note.href,
+                reason = note.reason
+            ));
+        }
+    }
+    out.push_str("\nListen\n");
+    if report.listen.is_empty() {
+        out.push_str("  Nothing needs a listen.\n");
+    } else {
+        for note in report.listen {
+            out.push_str(&format!(
+                "  {start}–{end}  {kind}  {href}\n",
+                start = epub::format_smil_clock(note.start),
+                end = epub::format_smil_clock(note.end),
+                kind = note.kind,
+                href = note.href,
+            ));
+            if !note.text.is_empty() {
+                out.push_str(&format!("  {text}\n", text = note.text));
+            }
+            out.push('\n');
+        }
+    }
+    out.push_str("Past the audio\n");
+    if report.past.is_empty() {
+        out.push_str("  No clip runs past its audio.\n");
+    } else {
+        for note in report.past {
+            out.push_str(&format!(
+                "  {start}–{end}  {past:.3}s past {file}  {href}  {id}\n",
+                start = epub::format_smil_clock(note.start),
+                end = epub::format_smil_clock(note.end),
+                past = note.past_secs,
+                file = note.file,
+                href = note.href,
+                id = note.id,
+            ));
+        }
+    }
+    out
 }
 
 struct Found {
@@ -1049,5 +1210,40 @@ mod tests {
         let kept = keep_sentence(&(0..8), &found, &mut prev_end, -2, 2).expect("kept");
         assert!(kept.end_frame < 1100, "{}", kept.end_frame);
         assert!(kept.start_frame < kept.end_frame);
+    }
+
+    #[test]
+    fn the_report_names_a_guessed_sentence_and_a_skip() {
+        let text = format_report(&Report {
+            audio_seconds: 13.719,
+            matched: 4,
+            skipped: &[SkipNote {
+                href: "nav.xhtml".into(),
+                reason: "nav".into(),
+            }],
+            listen: &[ListenNote {
+                href: "part0005.xhtml".into(),
+                id: "part0005.xhtml-s3".into(),
+                kind: "interpolated",
+                start: 13.719,
+                end: 16.659,
+                text: "—Bill W.".into(),
+            }],
+            past: &[],
+        });
+        assert!(text.contains("4 matched"), "{text}");
+        assert!(text.contains("1 interpolated"), "{text}");
+        assert!(text.contains("nav.xhtml  nav"), "{text}");
+        assert!(
+            text.contains("0:00:13.719–0:00:16.659  interpolated  part0005.xhtml"),
+            "{text}"
+        );
+        assert!(text.contains("—Bill W."), "{text}");
+        assert!(text.contains("No clip runs past its audio."), "{text}");
+        let beside = report_beside(std::path::Path::new("/books/Recovery.epub"));
+        assert_eq!(
+            beside,
+            std::path::PathBuf::from("/books/Recovery.report.txt")
+        );
     }
 }

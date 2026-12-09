@@ -21,3 +21,4 @@
 *.onnx
 *.emissions
 *.emissions.tracks.json
+*.report.txt
