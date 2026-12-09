@@ -31,13 +31,26 @@ flowchart TD
   text[Sentences from the EPUB] --> match[Match letters to the speech]
   scores --> match
   match --> clocks[SMIL clocks]
-  match --> files[Chapter MP3 files]
+  match --> choice{Split on?}
+  choice -->|Yes| files[MP3 files]
+  choice -->|No| copy[Sound file copied as it was]
   clocks --> packed[One EPUB]
   files --> packed
-  match --> report[Report of guesses and skips]
+  copy --> packed
+  match --> report[Report]
 ```
 
 The speech net is fetched only when you ask. CUDA is used when that add-on loads. Otherwise the same build runs on the CPU. A Mac build is CPU-only. With no split, the sound file is copied. A split makes one MP3 for each lined-up chapter, and ffmpeg is fetched when it is missing.
+
+```mermaid
+flowchart TD
+  report[Report beside the EPUB]
+  report --> skipped[Skipped chapters]
+  report --> guessed[Guessed sentences]
+  report --> past[Clips past the sound file]
+```
+
+Skipped chapters were not read aloud, or had no match. A guessed sentence was timed between its neighbors. A clip past the sound file is a highlight that runs longer than the file which holds it.
 
 <img src="docs/options.png" width="720" alt="The Starlign window with sentence or word choice, gap, split, report, and device.">
 
