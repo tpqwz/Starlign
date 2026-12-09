@@ -10,6 +10,37 @@ One Rust tool does the work. A window opens when you start it. The same tool als
 
 The window holds audiobook-and-EPUB pairs and runs them one after another. The book must already be an EPUB.
 
+## What it does
+
+```mermaid
+flowchart LR
+  sound[Audiobook] --> tool[Starlign]
+  book[EPUB] --> tool
+  tool --> out["EPUB with sound and highlights"]
+  tool --> note[Report]
+```
+
+One audiobook and one EPUB go in. One EPUB comes out, with the sound and the highlight times inside. A short report is written beside it.
+
+## How it lines them up
+
+```mermaid
+flowchart TD
+  sound[Read the audiobook] --> net[MMS speech net]
+  net --> scores[Letter scores]
+  text[Sentences from the EPUB] --> match[Match letters to the speech]
+  scores --> match
+  match --> clocks[SMIL clocks]
+  match --> files[Chapter MP3 files]
+  clocks --> packed[One EPUB]
+  files --> packed
+  match --> report[Report of guesses and skips]
+```
+
+The speech net is fetched only when you ask. CUDA is used when that add-on loads. Otherwise the same build runs on the CPU. A Mac build is CPU-only. With no split, the sound file is copied. A split makes one MP3 for each lined-up chapter, and ffmpeg is fetched when it is missing.
+
+<img src="docs/options.png" width="720" alt="The Starlign window with sentence or word choice, gap, split, report, and device.">
+
 ## Speech net
 
 The net is MMS-300M, in ONNX, with 31 Latin letters. It was made for English books. The weights are not in this tree. They are CC-BY-NC 4.0. The tool fetches them only when you ask, and it says so. In the window, "Download the model if it is missing" starts on. From the shell, pass `--download`.
@@ -18,7 +49,7 @@ CUDA is used when that ONNX Runtime add-on loads from the folder beside the tool
 
 ## What you get
 
-An EPUB with the overlay and the sound inside. Times are by sentence, or by word if you ask. The window starts on sentences, and on Chapter split: one sound file for each lined-up chapter. Older read-aloud players follow the highlight more steadily that way. The split follows the EPUB, not chapter marks in the sound file. The shell keeps one sound file unless you pass `--split-chapters`, `--split-seconds`, or `--split-parts`.
+An EPUB with the overlay and the sound inside. A report sits beside it and names skipped chapters, guessed sentences, and any clip that runs past its sound file. Times are by sentence, or by word if you ask. The window starts on sentences, and on Chapter split: one sound file for each lined-up chapter. Older read-aloud players follow the highlight more steadily that way. The split follows the EPUB, not chapter marks in the sound file. The shell keeps one sound file unless you pass `--split-chapters`, `--split-seconds`, or `--split-parts`.
 
 ## Build
 
