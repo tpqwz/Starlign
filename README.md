@@ -71,6 +71,8 @@ Skipped chapters were not read aloud, or had no match. A guessed sentence was ti
 
 The net is MMS-300M, in ONNX. It was trained on speech in over a thousand languages, and it writes 31 Latin letters. Text in other scripts, such as Russian, is turned into Latin letters before matching. The weights are not in this tree. They are CC-BY-NC 4.0. The tool fetches them only when you ask, and it says so. In the window, "Download the model if it is missing" starts on. From the shell, pass `--download`.
 
+For a machine with no network, or to fetch it only once, the [models release](https://github.com/tpqwz/Starlign/releases/tag/models) holds both copies, `mms-fp32.onnx` and `mms-fp16.onnx`. Put them in a folder named `models` beside the tool. That release has the license and the credits.
+
 The device choice is Auto, CPU, CUDA, or WebGPU:
 
 - **Auto** uses CUDA when that ONNX Runtime add-on loads from the folder beside the tool. Otherwise it uses the CPU.
@@ -154,6 +156,8 @@ You need Rust, a C compiler, and CMake. CMake builds libopus, the Opus decoder, 
 ```bash
 cargo build --release --locked
 ```
+
+For your own runs, `cargo build --profile fast` gives an optimized tool that rebuilds in about 2 seconds after an edit, where a release build takes about 45. It skips the whole-program pass. Alignment runs just as fast, and the speech net runs in ONNX Runtime either way.
 
 Pull requests are checked with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. Run those first and the check passes.
 

@@ -997,6 +997,7 @@ pub fn default_model_path() -> PathBuf {
     ];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models/mms-fp16.onnx"));
             candidates.push(dir.join("../../../models/mms-fp16.onnx"));
             candidates.push(dir.join("../../models/mms-fp16.onnx"));
         }
