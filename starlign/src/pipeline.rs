@@ -41,7 +41,7 @@ pub const MODEL_URL: &str = "https://huggingface.co/onnx-community/mms-300m-1130
 pub fn run(opts: &RunOptions) -> Result<()> {
     ensure_model(&opts.model, opts.download)?;
     let loaded = load_alignment_inputs(opts, true)?;
-    let _pcm_guard = loaded.pcm.map(PcmGuard);
+    let _pcm_guard = loaded.pcm;
     align_loaded(opts, &loaded.timeline, &loaded.emissions, &loaded.device)
 }
 
@@ -54,7 +54,7 @@ pub fn emit_audio(
     download: bool,
 ) -> Result<()> {
     ensure_model(model, download)?;
-    let pcm = temp_pcm();
+    let pcm = temp_pcm(emissions_path);
     let guard = PcmGuard(pcm.clone());
     let timeline = audio::decode_audiobook(audiobook, &pcm, max_seconds)?;
     let (emissions, device_name) = emit::emit_pcm(&pcm, timeline.samples(), model, device)?;
@@ -76,7 +76,7 @@ pub fn emit_audio(
 
 pub fn align_book(opts: &RunOptions) -> Result<()> {
     let loaded = load_alignment_inputs(opts, false)?;
-    let _pcm_guard = loaded.pcm.map(PcmGuard);
+    let _pcm_guard = loaded.pcm;
     align_loaded(opts, &loaded.timeline, &loaded.emissions, &loaded.device)
 }
 
@@ -84,7 +84,7 @@ struct Loaded {
     timeline: Timeline,
     emissions: Emissions,
     device: String,
-    pcm: Option<PathBuf>,
+    pcm: Option<PcmGuard>,
 }
 
 fn load_alignment_inputs(opts: &RunOptions, allow_emit: bool) -> Result<Loaded> {
@@ -101,7 +101,7 @@ fn load_alignment_inputs(opts: &RunOptions, allow_emit: bool) -> Result<Loaded> 
                 });
             }
             if !allow_emit {
-                let timeline = timeline_only(&opts.audiobook, opts.max_seconds)?;
+                let timeline = timeline_only(&opts.audiobook, &opts.output, opts.max_seconds)?;
                 return Ok(Loaded {
                     timeline,
                     emissions,
@@ -118,7 +118,8 @@ fn load_alignment_inputs(opts: &RunOptions, allow_emit: bool) -> Result<Loaded> 
         bail!("emissions file not found: {}", path.display());
     }
     ensure_model(&opts.model, opts.download)?;
-    let pcm = temp_pcm();
+    let pcm = temp_pcm(&opts.output);
+    let guard = PcmGuard(pcm.clone());
     let timeline = audio::decode_audiobook(&opts.audiobook, &pcm, opts.max_seconds)?;
     let (emissions, device) = emit::emit_pcm(&pcm, timeline.samples(), &opts.model, opts.device)?;
     if let Some(path) = &opts.emissions {
@@ -135,12 +136,12 @@ fn load_alignment_inputs(opts: &RunOptions, allow_emit: bool) -> Result<Loaded> 
         timeline,
         emissions,
         device,
-        pcm: Some(pcm),
+        pcm: Some(guard),
     })
 }
 
-fn timeline_only(audiobook: &Path, max_seconds: Option<f64>) -> Result<Timeline> {
-    let pcm = temp_pcm();
+fn timeline_only(audiobook: &Path, output: &Path, max_seconds: Option<f64>) -> Result<Timeline> {
+    let pcm = temp_pcm(output);
     let guard = PcmGuard(pcm.clone());
     let timeline = audio::decode_audiobook(audiobook, &pcm, max_seconds)?;
     drop(guard);
@@ -1039,12 +1040,14 @@ pub fn ensure_model(path: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-fn temp_pcm() -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "starlign-{}-{}.f32",
-        std::process::id(),
-        std::process::id()
-    ))
+/// Decoded audio scratch, beside `near`. A long book is several GB of f32, and
+/// /tmp is often RAM-backed tmpfs capped at half of memory.
+fn temp_pcm(near: &Path) -> PathBuf {
+    let dir = near
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    dir.join(format!(".starlign-{}.f32", std::process::id()))
 }
 
 struct PcmGuard(PathBuf);
@@ -1210,6 +1213,21 @@ mod tests {
         let kept = keep_sentence(&(0..8), &found, &mut prev_end, -2, 2).expect("kept");
         assert!(kept.end_frame < 1100, "{}", kept.end_frame);
         assert!(kept.start_frame < kept.end_frame);
+    }
+
+    #[test]
+    fn decoded_audio_scratch_sits_beside_the_output() {
+        let beside = temp_pcm(Path::new("/books/Recovery.epub"));
+        assert_eq!(beside.parent(), Some(Path::new("/books")));
+        assert!(beside
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(".starlign-"));
+        assert_eq!(
+            temp_pcm(Path::new("Recovery.epub")).parent(),
+            Some(Path::new("."))
+        );
     }
 
     #[test]

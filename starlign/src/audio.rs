@@ -376,13 +376,15 @@ fn decode_file(path: &Path, writer: &mut PcmWriter) -> Result<()> {
         .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)
         .ok_or_else(|| anyhow!("no audio track in {}", path.display()))?
         .clone();
+    let mut codec_params = track.codec_params.clone();
+    repair_aac_config(&mut codec_params);
     // HE-AAC advertises the SBR rate (often 44100) on codec_params, but the
     // packets we actually decode are at the container timescale (often 22050).
     // Resampling from the advertised rate plays the book at double speed.
     let fallback_rate = track.codec_params.sample_rate.unwrap_or(0);
     let track_id = track.id;
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make(&codec_params, &DecoderOptions::default())
         .with_context(|| format!("decoder for {}", path.display()))?;
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
     let mut channels = 1usize;
@@ -443,6 +445,22 @@ fn decode_file(path: &Path, writer: &mut PcmWriter) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Some audiobook tools write AAC-LC as `12 12`, with dependsOnCoreCoder set and
+/// no room for the 14-bit delay it promises. ffmpeg reads past the end and
+/// plays it. Symphonia stops with "unexpected end of bitstream". In a two-byte
+/// LC config neither that flag nor extensionFlag can be whole, so clear both.
+fn repair_aac_config(params: &mut symphonia::core::codecs::CodecParameters) {
+    if params.codec != symphonia::core::codecs::CODEC_TYPE_AAC {
+        return;
+    }
+    let Some(extra) = params.extra_data.as_mut() else {
+        return;
+    };
+    if extra.len() == 2 && extra[0] >> 3 == 2 {
+        extra[1] &= !0b110;
+    }
 }
 
 pub fn read_pcm_range(path: &Path, start: u64, end: u64) -> Result<Vec<f32>> {
@@ -511,6 +529,30 @@ mod tests {
         assert_eq!(timeline.tracks.len(), 1);
         assert_eq!(timeline.tracks[0].media_type, "audio/wav");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_two_byte_aac_config_with_a_core_coder_flag_still_decodes() {
+        use symphonia::core::codecs::{CodecParameters, CODEC_TYPE_AAC};
+        let mut params = CodecParameters::new();
+        params
+            .for_codec(CODEC_TYPE_AAC)
+            .with_sample_rate(44_100)
+            .with_extra_data(vec![0x12, 0x12].into_boxed_slice());
+        repair_aac_config(&mut params);
+        assert_eq!(params.extra_data.as_deref(), Some(&[0x12, 0x10][..]));
+        symphonia::default::get_codecs()
+            .make(&params, &DecoderOptions::default())
+            .expect("decoder");
+
+        let mut good = CodecParameters::new();
+        good.for_codec(CODEC_TYPE_AAC)
+            .with_extra_data(vec![0x13, 0x88, 0x56, 0xe5].into_boxed_slice());
+        repair_aac_config(&mut good);
+        assert_eq!(
+            good.extra_data.as_deref(),
+            Some(&[0x13, 0x88, 0x56, 0xe5][..])
+        );
     }
 
     #[test]
