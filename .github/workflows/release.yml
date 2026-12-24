@@ -1,4 +1,4 @@
-# Build Linux, Windows, and Apple Silicon Macs from this source, then attach
+# Build Linux and Windows from this source, then attach
 # the packs to a GitHub release. Linux runs the tests, including EPUBCheck,
 # first. A failing test blocks the release. A push to main refreshes the alpha release.
 # A tag named v* publishes that tag as a prerelease. Weights and CUDA stay out.
@@ -39,12 +39,8 @@ jobs:
             ext: zip
             ort: 1.32.0
             webgpu: win_amd64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            archive: onnxruntime-osx-arm64-1.32.0
-            ext: tgz
-            ort: 1.32.0
-            webgpu: macosx_14_0_universal2
+          # Macs are left out for now: GitHub's macOS arm64 runners were often not
+          # free, and the cancelled job blocked the release. See docs/macos.md.
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -118,7 +114,7 @@ jobs:
   publish:
     name: Publish release
     needs: build
-    # Publish what built: macOS runners are sometimes not free at all.
+    # Publish what built, so one failed platform does not block the others.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -140,7 +136,7 @@ jobs:
           fi
           files=()
           missing=()
-          for pair in "x86_64-unknown-linux-gnu:Linux" "x86_64-pc-windows-msvc:Windows" "aarch64-apple-darwin:Apple Silicon Mac"; do
+          for pair in "x86_64-unknown-linux-gnu:Linux" "x86_64-pc-windows-msvc:Windows"; do
             target=${pair%%:*}
             zip="dist/starlign-$target/starlign-$target.zip"
             if [ -f "$zip" ]; then
@@ -157,12 +153,12 @@ jobs:
           {
             echo "Alpha build."
             echo
-            echo "Each zip holds the tool, the official ONNX Runtime 1.32 CPU library, and Microsoft's WebGPU plugin in lib/, for --device webgpu on any GPU. CUDA is not in the zip. Microsoft no longer builds ONNX Runtime for Intel Macs, so there is no Intel Mac zip. Intel Mac users can build from source."
+            echo "Each zip holds the tool, the official ONNX Runtime 1.32 CPU library, and Microsoft's WebGPU plugin in lib/, for --device webgpu on any GPU. CUDA is not in the zip. There is no Mac zip yet. Mac users can build from source; see docs/macos.md."
             echo
             echo "The speech model is not in the zips. Starlign fetches it when you ask, or you can download it once from the [models release](https://github.com/${GH_REPO}/releases/tag/models) (CC-BY-NC 4.0) and put it in a models folder beside the tool."
             if [ "${#missing[@]}" -gt 0 ]; then
               echo
-              echo "Not in this build: $(IFS=,; echo "${missing[*]}" | sed 's/,/, /g'). GitHub had no machine free for it. The next push to main tries again."
+              echo "Not in this build: $(IFS=,; echo "${missing[*]}" | sed 's/,/, /g'). Its build did not finish. The next push to main tries again."
             fi
           } > notes.md
           if [ "$tag" = "alpha" ] && gh release view alpha >/dev/null 2>&1; then

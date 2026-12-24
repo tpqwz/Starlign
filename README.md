@@ -161,7 +161,7 @@ For your own runs, `cargo build --profile fast` gives an optimized tool that reb
 
 Pull requests are checked with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. Run those first and the check passes.
 
-Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A push to main makes GitHub build Linux, Windows, and Apple Silicon Macs, and attach the zips to the alpha release. Microsoft no longer builds ONNX Runtime 1.32 for Intel Macs, so there is no Intel Mac zip. Intel Macs can still build from source. Each zip has ONNX Runtime 1.32 and its WebGPU add-on beside the tool. The speech weights are not in the zip. CUDA is not in the zip.
+Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A push to main makes GitHub build Linux and Windows, and attach the zips to the alpha release. There is no Mac zip for now, so Macs build from source. Each zip has ONNX Runtime 1.32 and its WebGPU add-on beside the tool. The speech weights are not in the zip. CUDA is not in the zip.
 
 This tree holds the source. The built tools are not kept here.
 

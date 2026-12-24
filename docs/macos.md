@@ -40,6 +40,17 @@ Microsoft stopped building ONNX Runtime for Intel Macs after 1.22, which is too 
 
 ## On GitHub
 
-`.github/workflows/release.yml` builds Linux, Windows, and Apple Silicon Macs on GitHub's machines. It runs on every push to `main`, and when someone starts it from the Actions tab. A tag named `v*` publishes that tag instead of refreshing `alpha`.
+`.github/workflows/release.yml` builds Linux and Windows on GitHub's machines. It runs on every push to `main`, and when someone starts it from the Actions tab. A tag named `v*` publishes that tag instead of refreshing `alpha`.
 
-The Mac build runs on GitHub's Mac machines, which have the Apple SDK. Its zip has the official ONNX Runtime 1.32 library and the WebGPU plugin in `lib/` next to the binary. There is no Intel Mac zip. The weights are not in the zip. CUDA is not in the zip. The release is marked as a prerelease.
+There is no Mac zip for now. GitHub's macOS arm64 machines were often not free, and a Mac job that never started held up the whole release. To bring it back, add this entry to the build matrix in `release.yml`, and add `aarch64-apple-darwin:Apple Silicon Mac` to the list in the publish step:
+
+```yaml
+- os: macos-latest
+  target: aarch64-apple-darwin
+  archive: onnxruntime-osx-arm64-1.32.0
+  ext: tgz
+  ort: 1.32.0
+  webgpu: macosx_14_0_universal2
+```
+
+That zip would hold the official ONNX Runtime 1.32 library and the WebGPU plugin in `lib/` next to the binary. There is no Intel Mac zip. The weights are not in the zip. CUDA is not in the zip. The release is marked as a prerelease.
