@@ -60,8 +60,7 @@ pub fn emit_audio(
     let pcm = temp_pcm(emissions_path);
     let guard = PcmGuard(pcm.clone());
     let timeline = audio::decode_audiobook(audiobook, &pcm, max_seconds)?;
-    let (emissions, device_name) =
-        emit::emit_pcm(&pcm, timeline.samples(), model, device, tuning)?;
+    let (emissions, device_name) = emit::emit_pcm(&pcm, timeline.samples(), model, device, tuning)?;
     if let Some(parent) = emissions_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -180,6 +179,24 @@ fn align_loaded(
     let mut matched_total = 0usize;
     let mut covered_until = 0.0f64;
     let word_level = opts.granularity == Granularity::Word;
+    let mut languages: Vec<&str> = sources
+        .iter()
+        .filter(|source| !source.skip)
+        .filter_map(|source| source.language.as_deref())
+        .collect();
+    languages.sort_unstable();
+    languages.dedup();
+    if !languages.is_empty() {
+        crate::say!("language {}", languages.join(", "));
+    }
+    if languages
+        .iter()
+        .any(|&language| epub::Digits::for_language(Some(language)) == epub::Digits::Unspoken)
+    {
+        crate::say!(
+            "digits are read as English words only in English text; elsewhere they add no letters"
+        );
+    }
     for source in &sources {
         if source.skip {
             crate::say!("skip {} ({})", source.href, source.skip_reason);
@@ -189,7 +206,9 @@ fn align_loaded(
             });
             continue;
         }
-        let (xhtml, text) = epub::markup_xml(&source.xml, &id_prefix(&source.href), word_level)?;
+        let digits = epub::Digits::for_language(source.language.as_deref());
+        let (xhtml, text) =
+            epub::markup_xml(&source.xml, &id_prefix(&source.href), word_level, digits)?;
         if text.letters.len() < 10 {
             crate::say!("skip {} (too little text)", source.href);
             skipped.push(SkipNote {

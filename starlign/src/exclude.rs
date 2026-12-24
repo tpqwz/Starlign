@@ -449,7 +449,120 @@ fn title_verdict(title: &str, zone: Zone) -> Option<Verdict> {
     {
         return Some(Verdict::Review);
     }
-    None
+    localized_verdict(title, zone)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Where {
+    Anywhere,
+    Front,
+    Edge,
+    Back,
+}
+
+/// The English rules above in French, German, Spanish, Italian, Portuguese, Dutch,
+/// Swedish, Danish, Polish, and Russian, as `normalize_title` leaves them.
+#[rustfmt::skip]
+const LOCALIZED: &[(Where, Verdict, &[&str])] = &[
+    (
+        Where::Anywhere,
+        Verdict::Exclude,
+        &[
+            "mentions légales", "droits dauteur", "achevé dimprimer", "impressum",
+            "urheberrecht", "derechos de autor", "aviso legal", "note legali",
+            "diritti dautore", "direitos autorais", "ficha técnica", "colofon",
+            "auteursrecht", "upphovsrätt", "kolofon", "ophavsret", "prawa autorskie",
+            "stopka redakcyjna", "авторские права", "выходные данные",
+        ],
+    ),
+    (
+        Where::Front,
+        Verdict::Exclude,
+        &[
+            "couverture", "page de titre", "umschlag", "titelseite", "titelblatt",
+            "portada", "cubierta", "copertina", "frontespizio", "capa", "folha de rosto",
+            "omslag", "titelpagina", "titelsida", "titelblad", "okładka",
+            "strona tytułowa", "обложка", "титульный лист",
+        ],
+    ),
+    (
+        Where::Edge,
+        Verdict::Exclude,
+        &[
+            "table des matières", "sommaire", "inhalt", "inhaltsverzeichnis", "índice",
+            "contenido", "contenidos", "tabla de contenidos", "indice", "sommario",
+            "sumário", "conteúdo", "inhoud", "inhoudsopgave", "innehåll",
+            "innehållsförteckning", "indhold", "indholdsfortegnelse", "spis treści",
+            "содержание", "оглавление",
+            "à propos de lauteur", "à propos de lautrice", "du même auteur",
+            "de la même autrice", "über den autor", "über die autorin", "zum autor",
+            "zur autorin", "vom selben autor", "sobre el autor", "sobre la autora",
+            "acerca del autor", "del mismo autor", "lautore", "sullautore",
+            "nota biografica", "dello stesso autore", "sobre o autor", "sobre a autora",
+            "do mesmo autor", "over de auteur", "over de schrijver",
+            "van dezelfde auteur", "om författaren", "av samma författare",
+            "om forfatteren", "af samme forfatter", "o autorze", "об авторе",
+        ],
+    ),
+    (
+        Where::Back,
+        Verdict::Exclude,
+        &[
+            "anmerkungen", "endnoten", "notas", "note", "noten", "aantekeningen", "noter",
+            "przypisy", "примечания", "комментарии",
+            "stichwortverzeichnis", "personenregister", "sachregister", "register",
+            "índice alfabético", "índice onomástico", "indice analitico",
+            "indice dei nomi", "índice remissivo", "indeks", "указатель",
+            "предметный указатель",
+            "bibliographie", "literaturverzeichnis", "bibliografie", "quellen",
+            "bibliografía", "referencias", "bibliografia", "referências", "literatuur",
+            "litteratur", "bibliografi", "källor", "kilder", "библиография",
+            "литература", "список литературы",
+            "glossaire", "glossar", "glosario", "glossario", "glossário",
+            "verklarende woordenlijst", "ordlista", "ordliste", "słowniczek", "глоссарий",
+        ],
+    ),
+    (
+        Where::Edge,
+        Verdict::Review,
+        &[
+            "dédicace", "épigraphe", "remerciements", "widmung", "danksagung",
+            "dedicatoria", "agradecimientos", "epígrafe", "dedica", "ringraziamenti",
+            "dedicatória", "agradecimentos", "opdracht", "dankwoord", "dankbetuiging",
+            "tillägnan", "tilegnelse", "dedikation", "dedykacja", "podziękowania",
+            "посвящение", "благодарности", "эпиграф",
+            "préface", "avant propos", "vorwort", "einleitung", "einführung",
+            "geleitwort", "prefacio", "introducción", "prefazione", "introduzione",
+            "premessa", "prefácio", "introdução", "voorwoord", "inleiding", "förord",
+            "inledning", "forord", "indledning", "przedmowa", "wstęp", "wprowadzenie",
+            "предисловие", "введение",
+            "note de lauteur", "mot de lauteur", "nota del autor", "nota de la autora",
+            "nota dellautore", "nota do autor", "nota da autora", "noot van de auteur",
+            "od autora", "от автора",
+        ],
+    ),
+    (
+        Where::Back,
+        Verdict::Review,
+        &[
+            "postface", "annexe", "annexes", "appendice", "nachwort", "anhang",
+            "apéndice", "anexo", "postfazione", "posfácio", "apêndice", "nawoord",
+            "bijlage", "bijlagen", "efterord", "bilaga", "efterskrift", "bilag",
+            "appendiks", "posłowie", "aneks", "dodatek", "послесловие", "приложение",
+        ],
+    ),
+];
+
+fn localized_verdict(title: &str, zone: Zone) -> Option<Verdict> {
+    LOCALIZED.iter().find_map(|(place, verdict, titles)| {
+        let fits = match place {
+            Where::Anywhere => true,
+            Where::Front => zone == Zone::Front,
+            Where::Edge => zone != Zone::Body,
+            Where::Back => zone == Zone::Back,
+        };
+        (fits && exact(title, titles)).then_some(*verdict)
+    })
 }
 
 fn exact(title: &str, options: &[&str]) -> bool {
@@ -616,5 +729,25 @@ mod tests {
     #[test]
     fn a_contents_chapter_in_the_body_is_kept() {
         assert!(skip_reason(&facts(10, 25, Some("Contents"), "chapter.xhtml")).is_none());
+    }
+
+    #[test]
+    fn titles_in_other_languages_follow_the_english_rules() {
+        let len = 25;
+        let skipped = |index, title| {
+            skip_reason(&facts(index, len, Some(title), "part.xhtml")).as_deref() == Some("title")
+        };
+        assert!(skipped(1, "Table des matières"));
+        assert!(skipped(1, "INHALTSVERZEICHNIS"));
+        assert!(skipped(1, "Spis treści"));
+        assert!(skipped(1, "Содержание"));
+        assert!(skipped(0, "Copertina"));
+        assert!(skipped(23, "À propos de l’auteur"));
+        assert!(skipped(12, "Impressum"));
+        assert!(skipped(24, "Bibliografía"));
+        assert!(skipped(24, "Примечания"));
+        assert!(!skipped(12, "Inhalt"));
+        assert!(!skipped(12, "Note"));
+        assert!(skip_reason(&facts(2, len, Some("Préface"), "toc.xhtml")).is_none());
     }
 }
