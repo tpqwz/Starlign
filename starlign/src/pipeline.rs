@@ -34,6 +34,7 @@ pub struct RunOptions {
     pub fetch_ffmpeg: bool,
     /// How the EPUB stores the audiobook. The default keeps each source file whole.
     pub split: Split,
+    pub tuning: emit::Tuning,
 }
 
 pub const MODEL_URL: &str = "https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX/resolve/main/onnx/model_fp16.onnx";
@@ -50,6 +51,7 @@ pub fn emit_audio(
     emissions_path: &Path,
     model: &Path,
     device: Device,
+    tuning: emit::Tuning,
     max_seconds: Option<f64>,
     download: bool,
 ) -> Result<()> {
@@ -57,7 +59,8 @@ pub fn emit_audio(
     let pcm = temp_pcm(emissions_path);
     let guard = PcmGuard(pcm.clone());
     let timeline = audio::decode_audiobook(audiobook, &pcm, max_seconds)?;
-    let (emissions, device_name) = emit::emit_pcm(&pcm, timeline.samples(), model, device)?;
+    let (emissions, device_name) =
+        emit::emit_pcm(&pcm, timeline.samples(), model, device, tuning)?;
     if let Some(parent) = emissions_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -121,7 +124,13 @@ fn load_alignment_inputs(opts: &RunOptions, allow_emit: bool) -> Result<Loaded> 
     let pcm = temp_pcm(&opts.output);
     let guard = PcmGuard(pcm.clone());
     let timeline = audio::decode_audiobook(&opts.audiobook, &pcm, opts.max_seconds)?;
-    let (emissions, device) = emit::emit_pcm(&pcm, timeline.samples(), &opts.model, opts.device)?;
+    let (emissions, device) = emit::emit_pcm(
+        &pcm,
+        timeline.samples(),
+        &opts.model,
+        opts.device,
+        opts.tuning,
+    )?;
     if let Some(path) = &opts.emissions {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {

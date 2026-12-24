@@ -80,6 +80,27 @@ struct RunArgs {
     /// Divide the audiobook into this many equal audio files.
     #[arg(long)]
     split_parts: Option<u32>,
+    #[command(flatten)]
+    tuning: TuningArgs,
+}
+
+#[derive(Parser)]
+struct TuningArgs {
+    /// CPU threads for the speech model. By default ONNX Runtime uses one per physical core.
+    #[arg(long)]
+    threads: Option<usize>,
+    /// Run this many 24-second windows through the model at once.
+    #[arg(long, default_value_t = 1)]
+    batch: usize,
+}
+
+impl TuningArgs {
+    fn into_tuning(self) -> starlign::emit::Tuning {
+        starlign::emit::Tuning {
+            threads: self.threads,
+            batch: self.batch.max(1),
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -96,6 +117,8 @@ struct EmitArgs {
     max_seconds: Option<f64>,
     #[arg(long, default_value_t = false)]
     download: bool,
+    #[command(flatten)]
+    tuning: TuningArgs,
 }
 
 #[derive(Parser)]
@@ -194,6 +217,7 @@ fn dispatch() -> Result<()> {
                 download: args.download,
                 fetch_ffmpeg: args.fetch_ffmpeg,
                 split: Split::resolve(args.split_chapters, args.split_seconds, args.split_parts)?,
+                tuning: args.tuning.into_tuning(),
             };
             pipeline::run(&opts)
         }
@@ -202,6 +226,7 @@ fn dispatch() -> Result<()> {
             &args.output,
             &args.model.unwrap_or_else(pipeline::default_model_path),
             args.device.into_device(),
+            args.tuning.into_tuning(),
             args.max_seconds,
             args.download,
         ),
@@ -221,6 +246,7 @@ fn dispatch() -> Result<()> {
                 download: false,
                 fetch_ffmpeg: args.fetch_ffmpeg,
                 split: Split::resolve(args.split_chapters, args.split_seconds, args.split_parts)?,
+                tuning: Default::default(),
             };
             pipeline::align_book(&opts)
         }
