@@ -90,6 +90,7 @@ impl SplitMode {
 enum DeviceChoice {
     Auto,
     Cuda,
+    WebGpu,
     Cpu,
 }
 
@@ -98,6 +99,7 @@ impl DeviceChoice {
         match self {
             DeviceChoice::Auto => "auto",
             DeviceChoice::Cuda => "cuda",
+            DeviceChoice::WebGpu => "webgpu",
             DeviceChoice::Cpu => "cpu",
         }
     }
@@ -872,10 +874,11 @@ impl AlignerWindow {
                         ui.label("Device");
                         ui.selectable_value(&mut self.device, DeviceChoice::Auto, "Auto");
                         ui.selectable_value(&mut self.device, DeviceChoice::Cuda, "CUDA");
+                        ui.selectable_value(&mut self.device, DeviceChoice::WebGpu, "WebGPU");
                         ui.selectable_value(&mut self.device, DeviceChoice::Cpu, "CPU");
                         tip_button(
                             ui,
-                            "Auto uses CUDA when the runtime can load it, and CPU otherwise. CUDA and CPU force that device.",
+                            "Auto tries CUDA, then the CPU. CUDA is for NVIDIA cards. WebGPU runs on any GPU through Vulkan, Direct3D 12, or Metal, and needs the WebGPU plugin beside ONNX Runtime. Auto does not pick WebGPU, because a software graphics driver looks like a GPU and runs far slower than the CPU. The other choices force that device.",
                         );
                     });
                     let _ = path_row(

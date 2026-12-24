@@ -160,9 +160,13 @@ struct AlignArgs {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum DeviceArg {
+    /// CUDA, then the CPU.
     Auto,
     Cpu,
+    /// NVIDIA GPUs.
     Cuda,
+    /// Any GPU through Vulkan, Direct3D 12, or Metal. Needs the WebGPU plugin beside ONNX Runtime.
+    Webgpu,
 }
 
 impl DeviceArg {
@@ -171,6 +175,7 @@ impl DeviceArg {
             DeviceArg::Auto => Device::Auto,
             DeviceArg::Cpu => Device::Cpu,
             DeviceArg::Cuda => Device::Cuda,
+            DeviceArg::Webgpu => Device::WebGpu,
         }
     }
 }
