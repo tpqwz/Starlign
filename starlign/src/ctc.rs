@@ -353,7 +353,7 @@ fn find_in_document(
         return None;
     }
     let gram_count = query.len() - NGRAM + 1;
-    let pair_separation = ((gram_count / 4).max(20)).min(MAX_PAIR_SEPARATION);
+    let pair_separation = (gram_count / 4).clamp(20, MAX_PAIR_SEPARATION);
     let (matches, query_ngrams) = collect_matches(query, document, excluded);
     if matches.len() < MIN_INLIERS {
         return None;
@@ -765,11 +765,7 @@ fn evidence_range(offsets: &[usize], query_len: usize) -> ((usize, usize), (usiz
     let last = offsets[clusters[last_cluster].1] + NGRAM;
     let threshold_us = threshold as usize;
     let evidence = (
-        if first > threshold_us {
-            first - threshold_us
-        } else {
-            0
-        },
+        first.saturating_sub(threshold_us),
         if query_len - last > threshold_us {
             last + threshold_us
         } else {
@@ -1177,7 +1173,7 @@ fn tighten_phrase(
         return;
     }
     let letters = last - first + 1;
-    if letters < 4 || letters > MAX_TIGHTEN_LETTERS {
+    if !(4..=MAX_TIGHTEN_LETTERS).contains(&letters) {
         return;
     }
     let start_frame = tokens[first].start_frame;
@@ -1413,21 +1409,13 @@ fn interpolate_frames(frames: &mut [Option<i64>]) {
         match (left, right) {
             (Some(start), Some(stop)) => {
                 let den = (end - (index - 1)) as i64;
-                for slot in index..end {
-                    let num = (slot - (index - 1)) as i64;
-                    frames[slot] = Some(start + (stop - start) * num / den);
+                for (offset, frame) in frames[index..end].iter_mut().enumerate() {
+                    let num = (offset + 1) as i64;
+                    *frame = Some(start + (stop - start) * num / den);
                 }
             }
-            (Some(start), None) => {
-                for slot in index..end {
-                    frames[slot] = Some(start);
-                }
-            }
-            (None, Some(stop)) => {
-                for slot in index..end {
-                    frames[slot] = Some(stop);
-                }
-            }
+            (Some(start), None) => frames[index..end].fill(Some(start)),
+            (None, Some(stop)) => frames[index..end].fill(Some(stop)),
             (None, None) => {}
         }
         index = end;
@@ -1653,11 +1641,11 @@ mod tests {
     fn greedy_collapses_repeats_and_blanks() {
         // char_of only knows the MMS ids, not 1 and 2. Build MMS-shaped rows instead.
         let mut data = vec![-8.0; 3 * CLASSES];
-        data[0 * CLASSES + 4] = 0.0; // a
-        data[1 * CLASSES + 0] = 0.0; // blank
+        data[4] = 0.0; // a
+        data[CLASSES] = 0.0; // blank
         data[2 * CLASSES + 4] = 0.0; // a again, collapsed
-        data[2 * CLASSES + 0] = -1.0;
-        data[0 * CLASSES + 0] = -1.0;
+        data[2 * CLASSES] = -1.0;
+        data[0] = -1.0;
         // third frame should be 'b' = 20, replace frame 2
         for value in &mut data[2 * CLASSES..(3 * CLASSES)] {
             *value = -8.0;

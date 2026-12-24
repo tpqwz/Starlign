@@ -1204,6 +1204,7 @@ fn row_preview(mode: Mode, row: &PairRow, emissions: &str, count: usize) -> Opti
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_queue(
     mode: Mode,
     pairs: &[PairRow],
@@ -1460,6 +1461,7 @@ fn file_stem(path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("Could not use the file name: {}", path.display()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_align_flags(
     args: &mut Vec<String>,
     granularity_words: bool,
@@ -1596,6 +1598,7 @@ fn display_command(args: &[String]) -> String {
 }
 
 /// Returns true when the path changed from a button or by typing.
+#[allow(clippy::too_many_arguments)]
 fn path_row(
     ui: &mut egui::Ui,
     label: &str,

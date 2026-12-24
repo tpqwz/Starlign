@@ -44,7 +44,7 @@ impl Document {
                 Event::Decl(_) => xml_decl = true,
                 Event::Start(elem) => {
                     let idx = push_element(&mut nodes, &elem)?;
-                    attach(&mut nodes, &mut stack, idx);
+                    attach(&mut nodes, &stack, idx);
                     if root.is_none() {
                         root = Some(idx);
                     }
@@ -52,7 +52,7 @@ impl Document {
                 }
                 Event::Empty(elem) => {
                     let idx = push_element(&mut nodes, &elem)?;
-                    attach(&mut nodes, &mut stack, idx);
+                    attach(&mut nodes, &stack, idx);
                     if root.is_none() {
                         root = Some(idx);
                     }
