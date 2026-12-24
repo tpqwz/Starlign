@@ -12,7 +12,7 @@ use half::f16;
 use ndarray::Array2;
 use ort::session::Session;
 use ort::value::Tensor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CORE_SECONDS: f64 = 20.0;
@@ -29,12 +29,14 @@ pub enum Device {
     Cuda,
 }
 
-/// CPU threads, and how many full-length windows go to the model in one call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// CPU threads, how many full-length windows go to the model in one call, and
+/// which model file a CPU run prefers.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tuning {
     /// None leaves the count to ONNX Runtime, which uses one thread per physical core.
     pub threads: Option<usize>,
     pub batch: usize,
+    pub cpu_model: Option<CpuModel>,
 }
 
 impl Default for Tuning {
@@ -42,8 +44,18 @@ impl Default for Tuning {
         Self {
             threads: None,
             batch: 1,
+            cpu_model: None,
         }
     }
+}
+
+/// An fp32 copy of the model for runs that land on the CPU, where it is about
+/// twice as fast as fp16. The main model is used when this one is missing,
+/// will not load, or fails while running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CpuModel {
+    pub path: PathBuf,
+    pub download: bool,
 }
 
 struct Window {
@@ -110,7 +122,7 @@ pub fn emit_pcm(
     if !model_path.is_file() {
         bail!("model not found: {}", model_path.display());
     }
-    let mut model = Model::open(model_path, device, tuning.threads)?;
+    let mut model = Model::open(model_path, device, &tuning)?;
     let windows = windows(samples);
     let mut data = Vec::new();
     let mut times = Vec::new();
@@ -133,6 +145,11 @@ pub fn emit_pcm(
                 crate::say!("CUDA inference failed: {err}");
                 crate::say!("relaunching on CPU");
                 relaunch_on_cpu();
+            }
+            Err(err) if model.on_cpu_model => {
+                crate::say!("fp32 model failed ({err:#}); continuing with {}", model_path.display());
+                model.reload(model_path, tuning.threads)?;
+                model.run(&inputs)?
             }
             Err(err) => return Err(err),
         };
@@ -189,10 +206,13 @@ struct Model {
     input_f16: bool,
     mask_i64: bool,
     device: String,
+    /// True while the session holds the fp32 CPU model rather than the main one.
+    on_cpu_model: bool,
 }
 
 impl Model {
-    fn open(path: &Path, device: Device, threads: Option<usize>) -> Result<Self> {
+    fn open(path: &Path, device: Device, tuning: &Tuning) -> Result<Self> {
+        let threads = tuning.threads;
         let env = environment(device != Device::Cpu)?;
         let mut opened = match device {
             Device::Cpu => None,
@@ -206,10 +226,48 @@ impl Model {
             },
         };
         let using_cuda = opened.is_some();
+        let mut path = path;
+        let mut on_cpu_model = false;
+        if opened.is_none() {
+            if let Some(cpu) = &tuning.cpu_model {
+                match open_cpu_model(&env, cpu, threads) {
+                    Ok(session) => {
+                        opened = Some(session);
+                        path = &cpu.path;
+                        on_cpu_model = true;
+                    }
+                    Err(err) => crate::say!("{err:#}; using {}", path.display()),
+                }
+            }
+        }
         if opened.is_none() {
             opened = Some(open_session(&env, path, false, threads)?);
         }
-        let session = opened.unwrap();
+        let device_name = if using_cuda { "cuda" } else { "cpu" };
+        let mut model = Self {
+            env,
+            session: opened.unwrap(),
+            input_name: String::new(),
+            mask_name: None,
+            input_f16: false,
+            mask_i64: true,
+            device: device_name.to_string(),
+            on_cpu_model,
+        };
+        model.describe(path)?;
+        crate::say!("running on {device_name}");
+        Ok(model)
+    }
+
+    /// Replace the fp32 CPU model with the main one, in the same environment.
+    fn reload(&mut self, path: &Path, threads: Option<usize>) -> Result<()> {
+        self.session = open_session(&self.env, path, false, threads)?;
+        self.on_cpu_model = false;
+        self.describe(path)
+    }
+
+    fn describe(&mut self, path: &Path) -> Result<()> {
+        let session = &self.session;
         let mut input_name = String::new();
         let mut mask_name = None;
         let mut input_f16 = false;
@@ -233,17 +291,11 @@ impl Model {
         if input_name.is_empty() {
             bail!("model has no inputs");
         }
-        let device_name = if using_cuda { "cuda" } else { "cpu" };
-        crate::say!("running on {device_name}");
-        Ok(Self {
-            env,
-            session,
-            input_name,
-            mask_name,
-            input_f16,
-            mask_i64,
-            device: device_name.to_string(),
-        })
+        self.input_name = input_name;
+        self.mask_name = mask_name;
+        self.input_f16 = input_f16;
+        self.mask_i64 = mask_i64;
+        Ok(())
     }
 
     /// One model call for windows of equal length. Returns their logits in order.
@@ -408,6 +460,25 @@ fn open_session(
     builder
         .commit_from_file(path)
         .map_err(|err| anyhow!("loading {}: {err}", path.display()))
+}
+
+fn open_cpu_model(
+    env: &ort::environment::Environment,
+    cpu: &CpuModel,
+    threads: Option<usize>,
+) -> Result<Session> {
+    if !cpu.path.is_file() {
+        if !cpu.download {
+            bail!(
+                "fp32 model not found at {}. On the CPU it runs about twice as fast as fp16. Pass --download to fetch it (1.3 GB)",
+                cpu.path.display()
+            );
+        }
+        crate::say!("fetching the fp32 model, which runs about twice as fast on the CPU (1.3 GB)");
+        crate::pipeline::download_model(crate::pipeline::MODEL_FP32_URL, &cpu.path)
+            .context("fp32 model download")?;
+    }
+    open_session(env, &cpu.path, false, threads).context("fp32 model")
 }
 
 fn relaunch_on_cpu() -> ! {

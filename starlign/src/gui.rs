@@ -887,7 +887,7 @@ impl AlignerWindow {
                         &[("ONNX", &["onnx"])],
                         false,
                         false,
-                        Some("Optional ONNX file. Empty uses a cached MMS-300M model, or models/mms-fp16.onnx."),
+                        Some("Optional ONNX file. Empty uses the cached MMS-300M model. On the CPU that is the fp32 copy, which runs about twice as fast, and fp16 when fp32 is missing or will not load. A file chosen here is used as it is."),
                     );
                 }
                 ui.horizontal(|ui| {

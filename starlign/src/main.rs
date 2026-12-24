@@ -95,10 +95,11 @@ struct TuningArgs {
 }
 
 impl TuningArgs {
-    fn into_tuning(self) -> starlign::emit::Tuning {
+    fn into_tuning(self, cpu_model: Option<starlign::emit::CpuModel>) -> starlign::emit::Tuning {
         starlign::emit::Tuning {
             threads: self.threads,
             batch: self.batch.max(1),
+            cpu_model,
         }
     }
 }
@@ -202,6 +203,7 @@ fn dispatch() -> Result<()> {
     match cli.command {
         None | Some(Command::Gui) => open_window(),
         Some(Command::Run(args)) => {
+            let (model, cpu_model) = pipeline::model_choice(args.model, args.download);
             let opts = RunOptions {
                 audiobook: args.audiobook,
                 epub: args.epub,
@@ -209,7 +211,7 @@ fn dispatch() -> Result<()> {
                 emissions: args.emissions,
                 device: args.device.into_device(),
                 granularity: args.granularity.into_granularity(),
-                model: args.model.unwrap_or_else(pipeline::default_model_path),
+                model,
                 gap_seconds: args.gap_seconds,
                 drop_unread: args.drop_unread,
                 max_seconds: args.max_seconds,
@@ -217,19 +219,22 @@ fn dispatch() -> Result<()> {
                 download: args.download,
                 fetch_ffmpeg: args.fetch_ffmpeg,
                 split: Split::resolve(args.split_chapters, args.split_seconds, args.split_parts)?,
-                tuning: args.tuning.into_tuning(),
+                tuning: args.tuning.into_tuning(cpu_model),
             };
             pipeline::run(&opts)
         }
-        Some(Command::Emit(args)) => pipeline::emit_audio(
-            &args.audiobook,
-            &args.output,
-            &args.model.unwrap_or_else(pipeline::default_model_path),
-            args.device.into_device(),
-            args.tuning.into_tuning(),
-            args.max_seconds,
-            args.download,
-        ),
+        Some(Command::Emit(args)) => {
+            let (model, cpu_model) = pipeline::model_choice(args.model, args.download);
+            pipeline::emit_audio(
+                &args.audiobook,
+                &args.output,
+                &model,
+                args.device.into_device(),
+                args.tuning.into_tuning(cpu_model),
+                args.max_seconds,
+                args.download,
+            )
+        }
         Some(Command::Align(args)) => {
             let opts = RunOptions {
                 audiobook: args.audiobook,

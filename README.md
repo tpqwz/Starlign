@@ -18,6 +18,7 @@ The window holds audiobook-and-EPUB pairs and runs them one after another. The b
 - **Honest device report.** Starlign said "cuda" on machines where CUDA had failed to load. It now says "cpu" when it runs on the CPU.
 - **Scratch file is safe.** The decoded sound used to go to `/tmp`, which is held in memory on many Linux systems, and a long book could fill it. It now sits beside your output, and it is removed if a run fails.
 - **Use all your cores.** The old cap of 16 threads is gone. New flags `--threads` and `--batch` are on `run` and `emit`. See [Speed](#speed).
+- **Twice as fast on the CPU.** When a run lands on the CPU, Starlign now picks the fp32 model on its own. If that file is missing or will not load, it goes on with fp16 and tells you why.
 
 ## What it does
 
@@ -69,6 +70,14 @@ The net is MMS-300M, in ONNX, with 31 Latin letters. It was made for English boo
 
 CUDA is used when that ONNX Runtime add-on loads from the folder beside the tool. Otherwise the same build runs on the CPU. A Mac build is CPU-only.
 
+There are two copies of the net. The fp16 copy (about 630 MB) is the main one and suits a GPU. The fp32 copy (about 1.3 GB) runs twice as fast on a CPU. It sits beside the fp16 copy as `mms-fp32.onnx`. When a run lands on the CPU:
+
+- If `mms-fp32.onnx` is there, Starlign uses it.
+- If it is missing and downloads are on, Starlign fetches it first, then uses it.
+- If it is missing and downloads are off, or it will not load, or it fails partway, Starlign goes on with fp16 and says why.
+
+A model you pass with `--model`, or pick in the window, is always used as it is.
+
 ## What you get
 
 An EPUB with the overlay and the sound inside. A report sits beside it and names skipped chapters, guessed sentences, and any clip that runs past its sound file. Times are by sentence, or by word if you ask. The window starts on sentences, and on Chapter split: one sound file for each lined-up chapter. Older read-aloud players follow the highlight more steadily that way. The split follows the EPUB, not chapter marks in the sound file. The shell keeps one sound file unless you pass `--split-chapters`, `--split-seconds`, or `--split-parts`.
@@ -104,7 +113,7 @@ Measured on 10 minutes of audio, on a Xeon Gold 6240 with 18 cores. Speed is how
 
 - More cores help, with less gain after about 12. By default ONNX Runtime uses one thread per core. `--threads N` overrides that.
 - Batching does not help on the CPU, so `--batch` stays at 1. It may matter more on a GPU.
-- **On a CPU, the fp32 model runs about twice as fast as fp16 and uses less memory.** The CPU has no fast fp16 math, so it converts as it goes. The fp32 file is about 1.3 GB. Pass it with `--model`. The fp16 file stays the default because it is smaller, and it suits a GPU.
+- **On a CPU, the fp32 model runs about twice as fast as fp16 and uses less memory.** The CPU has no fast fp16 math, so it converts as it goes. Starlign uses fp32 by itself whenever a run lands on the CPU. See [Speech net](#speech-net).
 - The int8 model does not load here. ONNX Runtime's CPU build lacks an operation it needs.
 
 Support for GPUs other than NVIDIA, through WebGPU (Vulkan, Direct3D, Metal), is planned. It needs a newer ONNX Runtime.

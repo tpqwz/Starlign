@@ -38,6 +38,7 @@ pub struct RunOptions {
 }
 
 pub const MODEL_URL: &str = "https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX/resolve/main/onnx/model_fp16.onnx";
+pub const MODEL_FP32_URL: &str = "https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX/resolve/main/onnx/model.onnx";
 
 pub fn run(opts: &RunOptions) -> Result<()> {
     ensure_model(&opts.model, opts.download)?;
@@ -129,7 +130,7 @@ fn load_alignment_inputs(opts: &RunOptions, allow_emit: bool) -> Result<Loaded> 
         timeline.samples(),
         &opts.model,
         opts.device,
-        opts.tuning,
+        opts.tuning.clone(),
     )?;
     if let Some(path) = &opts.emissions {
         if let Some(parent) = path.parent() {
@@ -1030,22 +1031,48 @@ pub fn ensure_model(path: &Path, download: bool) -> Result<()> {
             path.display()
         );
     }
+    download_model(MODEL_URL, path)
+}
+
+/// The model file Starlign uses, and the fp32 copy a CPU run prefers. Only the
+/// default model gets an fp32 partner. A model passed by path is used as it is.
+pub fn model_choice(chosen: Option<PathBuf>, download: bool) -> (PathBuf, Option<emit::CpuModel>) {
+    match chosen {
+        Some(path) => (path, None),
+        None => {
+            let model = default_model_path();
+            let cpu_model = emit::CpuModel {
+                path: model.with_file_name("mms-fp32.onnx"),
+                download,
+            };
+            (model, Some(cpu_model))
+        }
+    }
+}
+
+/// Fetch MMS weights through a `.part` file, so a broken download never sits at `path`.
+pub fn download_model(url: &str, path: &Path) -> Result<()> {
     crate::say!("MMS-300M forced aligner weights are CC-BY-NC 4.0.");
-    crate::say!("downloading {MODEL_URL}");
+    crate::say!("downloading {url}");
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
     }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
     let status = std::process::Command::new("curl")
         .args(["-L", "--fail", "--retry", "3", "-o"])
-        .arg(path)
-        .arg(MODEL_URL)
+        .arg(&part)
+        .arg(url)
         .status()
         .context("running curl")?;
     if !status.success() {
+        let _ = std::fs::remove_file(&part);
         bail!("model download failed");
     }
+    std::fs::rename(&part, path).with_context(|| format!("moving {}", part.display()))?;
     Ok(())
 }
 
