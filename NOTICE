@@ -9,5 +9,12 @@ and contributors:
 
 https://gitlab.com/storyteller-platform/storyteller
 
+Opus audio is decoded by libopus, which is built into the binary. libopus is
+Copyright (c) Xiph.Org Foundation, Skype Limited, Octasic, Jean-Marc Valin,
+Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, and
+Erik de Castro Lopes, under the 3-clause BSD license:
+
+https://opus-codec.org/license/
+
 The MMS-300M weights are not part of this repository. They are licensed
 CC-BY-NC 4.0 and are downloaded separately.
