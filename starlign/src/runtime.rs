@@ -47,6 +47,10 @@ pub fn cuda_provider_file() -> String {
     dylib("onnxruntime_providers_cuda")
 }
 
+pub fn webgpu_provider_file() -> String {
+    dylib("onnxruntime_providers_webgpu")
+}
+
 pub fn shared_provider_file() -> String {
     dylib("onnxruntime_providers_shared")
 }

@@ -70,6 +70,34 @@ pub struct SourceChapter {
     pub skip: bool,
     /// Why `skip` is set: nav, title, structural, guide, filename, or linear.
     pub skip_reason: String,
+    /// Primary language subtag, lowercase: the chapter's own `xml:lang` or
+    /// `lang`, else the book's `dc:language`.
+    pub language: Option<String>,
+}
+
+/// How digits become letters. English books speak them as English words.
+/// Other languages say them differently, so their digits add no letters, and
+/// the speech for them falls between the letters around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Digits {
+    English,
+    Unspoken,
+}
+
+impl Digits {
+    /// An unknown language keeps the English reading Starlign has always used.
+    pub fn for_language(language: Option<&str>) -> Self {
+        match language {
+            None | Some("en") => Digits::English,
+            Some(_) => Digits::Unspoken,
+        }
+    }
+}
+
+/// `en-US` → `en`. Empty tags are no tag.
+pub fn primary_language(tag: &str) -> Option<String> {
+    let primary = tag.trim().split(['-', '_']).next()?.to_ascii_lowercase();
+    (!primary.is_empty()).then_some(primary)
 }
 
 pub struct Book {
@@ -137,6 +165,12 @@ impl Book {
         }
         let (toc_titles, landmarks) = nav_labels(&self.files, &opf_dir, &nav_href);
         let guides = guide_types(&doc, doc.root);
+        let book_language = child_named(&doc, doc.root, "metadata").and_then(|metadata| {
+            doc.children(metadata)
+                .iter()
+                .filter(|child| local_name(doc.name(**child)) == "language")
+                .find_map(|child| primary_language(&element_text(&doc, *child)))
+        });
         let mut pending = Vec::new();
         for child in doc.children(spine) {
             if local_name(doc.name(*child)) != "itemref" {
@@ -194,6 +228,11 @@ impl Book {
             };
             let skip_reason = crate::exclude::skip_reason(&facts).unwrap_or_default();
             let skip = !skip_reason.is_empty();
+            let language = Document::parse(&xml)
+                .ok()
+                .and_then(|page| page.attr(page.root, "lang"))
+                .and_then(|tag| primary_language(&tag))
+                .or_else(|| book_language.clone());
             chapters.push(SourceChapter {
                 id: items
                     .get(idref.as_str())
@@ -205,6 +244,7 @@ impl Book {
                 xml,
                 skip,
                 skip_reason,
+                language,
             });
         }
         Ok(chapters)
@@ -762,7 +802,12 @@ fn par_text<'a>(smil: &'a str, id: &str) -> &'a str {
     &smil[start..end]
 }
 
-pub fn markup_xml(xml: &str, id_prefix: &str, word_level: bool) -> Result<(String, ChapterText)> {
+pub fn markup_xml(
+    xml: &str,
+    id_prefix: &str,
+    word_level: bool,
+    digits: Digits,
+) -> Result<(String, ChapterText)> {
     let mut doc = Document::parse(xml)?;
     ensure_epub_namespace(&mut doc);
     ensure_starlign_prefix(&mut doc);
@@ -784,16 +829,16 @@ pub fn markup_xml(xml: &str, id_prefix: &str, word_level: bool) -> Result<(Strin
         let spans = sentence_spans(&doc);
         let mut word_counts: HashMap<String, usize> = HashMap::new();
         for span in spans {
-            wrap_words(&mut doc, span, &mut word_counts);
+            wrap_words(&mut doc, span, &mut word_counts, digits);
         }
     }
     ensure_stylesheet(&mut doc);
-    let text = collect_text(&doc, word_level);
+    let text = collect_text(&doc, word_level, digits);
     let xml = doc.to_xml()?;
     Ok((xml, text))
 }
 
-pub fn push_letters(text: &str, out: &mut String) {
+pub fn push_letters(text: &str, digits: Digits, out: &mut String) {
     let stripped: String = text.chars().filter(|ch| *ch != '\u{00ad}').collect();
     let ascii = any_ascii(&stripped);
     let chars: Vec<char> = ascii.chars().collect();
@@ -839,9 +884,9 @@ pub fn push_letters(text: &str, out: &mut String) {
                 }
                 // "3rd" stays with the suffix letters; a year or a standalone count is spoken.
                 let glued = index < chars.len() && chars[index].is_ascii_alphabetic();
-                if !glued {
+                if !glued && digits == Digits::English {
                     if let Some(spoken) = spell_number(&number, &fraction) {
-                        push_letters(&spoken, out);
+                        push_letters(&spoken, digits, out);
                     }
                 }
             }
@@ -1383,7 +1428,12 @@ fn sentence_spans(doc: &Document) -> Vec<usize> {
     out
 }
 
-fn wrap_words(doc: &mut Document, span: usize, counts: &mut HashMap<String, usize>) {
+fn wrap_words(
+    doc: &mut Document,
+    span: usize,
+    counts: &mut HashMap<String, usize>,
+    digits: Digits,
+) {
     let mut flat = String::new();
     let mut pieces = Vec::new();
     append_pieces(doc, span, &mut flat, &mut pieces);
@@ -1397,7 +1447,7 @@ fn wrap_words(doc: &mut Document, span: usize, counts: &mut HashMap<String, usiz
         let start = byte;
         byte += token.len();
         let mut letters = String::new();
-        push_letters(token, &mut letters);
+        push_letters(token, digits, &mut letters);
         if !letters.is_empty() {
             ranges.push((start, byte, word_index));
             word_index += 1;
@@ -1519,7 +1569,7 @@ fn strip_attr(doc: &mut Document, idx: usize, key: &str) {
     }
 }
 
-fn collect_text(doc: &Document, word_level: bool) -> ChapterText {
+fn collect_text(doc: &Document, word_level: bool, digits: Digits) -> ChapterText {
     let spans = sentence_spans(doc);
     let mut letters = String::new();
     let mut sentences = Vec::new();
@@ -1532,7 +1582,7 @@ fn collect_text(doc: &Document, word_level: bool) -> ChapterText {
             index += 1;
         }
         let start = letters.len();
-        push_letters(&visible, &mut letters);
+        push_letters(&visible, digits, &mut letters);
         let end = letters.len();
         let mut words = Vec::new();
         if word_level {
@@ -1540,7 +1590,7 @@ fn collect_text(doc: &Document, word_level: bool) -> ChapterText {
             let mut word_index = 0usize;
             for token in visible.split_word_bounds() {
                 let mut token_letters = String::new();
-                push_letters(token, &mut token_letters);
+                push_letters(token, digits, &mut token_letters);
                 if token_letters.is_empty() {
                     continue;
                 }
@@ -2429,7 +2479,7 @@ mod tests {
     fn wraps_a_sentence_around_inline_tags() {
         let xml = r##"<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>t</title></head><body><p>This <em>is</em> the best. Next sentence.</p><p>Quit playing God.<a epub:type="noteref" href="#n">1</a></p></body></html>"##;
-        let (out, text) = markup_xml(xml, "part.xhtml", false).unwrap();
+        let (out, text) = markup_xml(xml, "part.xhtml", false, Digits::English).unwrap();
         assert!(out.contains("id=\"part.xhtml-s0\""), "{out}");
         assert!(out.contains("id=\"part.xhtml-s1\""), "{out}");
         assert!(out.contains("<em>is</em>"), "{out}");
@@ -2461,7 +2511,7 @@ mod tests {
 </div>
 </body>
 </html>"##;
-        let (out, text) = markup_xml(xml, "part0004.xhtml", false).unwrap();
+        let (out, text) = markup_xml(xml, "part0004.xhtml", false, Digits::English).unwrap();
         assert!(out.contains(">FOREWORD<"), "{out}");
         assert!(out.contains(">MEETING THE HOLY RASCAL<"), "{out}");
         assert!(out.contains("the truth."), "{out}");
@@ -2517,7 +2567,7 @@ mod tests {
 <p>Bill W. knew that egotism was the heart.</p>
 </body>
 </html>"##;
-        let (out, text) = markup_xml(xml, "part.xhtml", false).unwrap();
+        let (out, text) = markup_xml(xml, "part.xhtml", false, Digits::English).unwrap();
         let slices: Vec<&str> = text
             .sentences
             .iter()
@@ -2559,7 +2609,7 @@ mod tests {
 <p>It is to C. S. Lewis that people pointed.</p>
 </body>
 </html>"##;
-        let (_out, text) = markup_xml(xml, "part0005.xhtml", false).unwrap();
+        let (_out, text) = markup_xml(xml, "part0005.xhtml", false, Digits::English).unwrap();
         let slices: Vec<&str> = text
             .sentences
             .iter()
@@ -2579,20 +2629,72 @@ mod tests {
     #[test]
     fn a_year_is_spoken_in_the_letter_string() {
         let mut letters = String::new();
-        push_letters("since 2003 when", &mut letters);
+        push_letters("since 2003 when", Digits::English, &mut letters);
         assert_eq!(letters, "sincetwothousandthreewhen", "{letters}");
         let mut ordinal = String::new();
-        push_letters("3rd", &mut ordinal);
+        push_letters("3rd", Digits::English, &mut ordinal);
         assert_eq!(ordinal, "rd", "{ordinal}");
         let mut comma = String::new();
-        push_letters("1,003", &mut comma);
+        push_letters("1,003", Digits::English, &mut comma);
         assert_eq!(comma, "onethousandthree", "{comma}");
+    }
+
+    #[test]
+    fn digits_add_no_letters_outside_english() {
+        let mut letters = String::new();
+        push_letters("seit 2003 als", Digits::Unspoken, &mut letters);
+        assert_eq!(letters, "seitals", "{letters}");
+        assert_eq!(Digits::for_language(Some("de")), Digits::Unspoken);
+        assert_eq!(Digits::for_language(Some("en")), Digits::English);
+        assert_eq!(Digits::for_language(None), Digits::English);
+        assert_eq!(primary_language(" pt-BR ").as_deref(), Some("pt"));
+        assert_eq!(primary_language("").as_deref(), None);
+    }
+
+    #[test]
+    fn a_chapter_language_overrides_the_book_language() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "content.opf".into(),
+            br#"<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="uid">id</dc:identifier>
+<dc:title>T</dc:title>
+<dc:language>fr-CA</dc:language>
+</metadata>
+<manifest>
+<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+<item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+</manifest>
+<spine>
+<itemref idref="a"/>
+<itemref idref="b"/>
+</spine>
+</package>"#
+                .to_vec(),
+        );
+        files.insert(
+            "a.xhtml".into(),
+            b"<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>a</title></head><body><p>Bonjour.</p></body></html>".to_vec(),
+        );
+        files.insert(
+            "b.xhtml".into(),
+            b"<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"en-GB\"><head><title>b</title></head><body><p>Hello.</p></body></html>".to_vec(),
+        );
+        let book = Book {
+            opf_path: "content.opf".into(),
+            files,
+        };
+        let chapters = book.chapters().unwrap();
+        let languages: Vec<_> = chapters.iter().map(|c| c.language.as_deref()).collect();
+        assert_eq!(languages, vec![Some("fr"), Some("en")]);
     }
 
     #[test]
     fn word_ids_follow_the_sentence() {
         let xml = r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><p>Don't stop.</p></body></html>"#;
-        let (out, text) = markup_xml(xml, "c.xhtml", true).unwrap();
+        let (out, text) = markup_xml(xml, "c.xhtml", true, Digits::English).unwrap();
         assert!(out.contains("id=\"c.xhtml-s0w0\""), "{out}");
         assert!(text.letters.contains("don't"), "{:?}", text.letters);
         assert!(!text.sentences[0].words.is_empty());
@@ -2733,7 +2835,7 @@ mod tests {
         crate::split::write_marker_fixture(&audio);
         let source = r#"<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>c</title></head><body><p>Hello.</p></body></html>"#;
-        let (xhtml, _) = markup_xml(source, "chapter.xhtml", false).unwrap();
+        let (xhtml, _) = markup_xml(source, "chapter.xhtml", false, Digits::English).unwrap();
         assert!(xhtml.contains(STARLIGN_PREFIX), "{xhtml}");
         let mut files = BTreeMap::new();
         files.insert(

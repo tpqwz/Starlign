@@ -22,3 +22,6 @@
 *.emissions
 *.emissions.tracks.json
 *.report.txt
+
+# Benchmark build tree.
+/starlign/target-bench/

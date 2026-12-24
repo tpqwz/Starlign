@@ -80,6 +80,28 @@ struct RunArgs {
     /// Divide the audiobook into this many equal audio files.
     #[arg(long)]
     split_parts: Option<u32>,
+    #[command(flatten)]
+    tuning: TuningArgs,
+}
+
+#[derive(Parser)]
+struct TuningArgs {
+    /// CPU threads for the speech model. By default ONNX Runtime uses one per physical core.
+    #[arg(long)]
+    threads: Option<usize>,
+    /// Run this many 24-second windows through the model at once.
+    #[arg(long, default_value_t = 1)]
+    batch: usize,
+}
+
+impl TuningArgs {
+    fn into_tuning(self, cpu_model: Option<starlign::emit::CpuModel>) -> starlign::emit::Tuning {
+        starlign::emit::Tuning {
+            threads: self.threads,
+            batch: self.batch.max(1),
+            cpu_model,
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -96,6 +118,8 @@ struct EmitArgs {
     max_seconds: Option<f64>,
     #[arg(long, default_value_t = false)]
     download: bool,
+    #[command(flatten)]
+    tuning: TuningArgs,
 }
 
 #[derive(Parser)]
@@ -136,9 +160,13 @@ struct AlignArgs {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum DeviceArg {
+    /// CUDA, then the CPU.
     Auto,
     Cpu,
+    /// NVIDIA GPUs.
     Cuda,
+    /// Any GPU through Vulkan, Direct3D 12, or Metal. Needs the WebGPU plugin beside ONNX Runtime.
+    Webgpu,
 }
 
 impl DeviceArg {
@@ -147,6 +175,7 @@ impl DeviceArg {
             DeviceArg::Auto => Device::Auto,
             DeviceArg::Cpu => Device::Cpu,
             DeviceArg::Cuda => Device::Cuda,
+            DeviceArg::Webgpu => Device::WebGpu,
         }
     }
 }
@@ -179,6 +208,7 @@ fn dispatch() -> Result<()> {
     match cli.command {
         None | Some(Command::Gui) => open_window(),
         Some(Command::Run(args)) => {
+            let (model, cpu_model) = pipeline::model_choice(args.model, args.download);
             let opts = RunOptions {
                 audiobook: args.audiobook,
                 epub: args.epub,
@@ -186,7 +216,7 @@ fn dispatch() -> Result<()> {
                 emissions: args.emissions,
                 device: args.device.into_device(),
                 granularity: args.granularity.into_granularity(),
-                model: args.model.unwrap_or_else(pipeline::default_model_path),
+                model,
                 gap_seconds: args.gap_seconds,
                 drop_unread: args.drop_unread,
                 max_seconds: args.max_seconds,
@@ -194,17 +224,22 @@ fn dispatch() -> Result<()> {
                 download: args.download,
                 fetch_ffmpeg: args.fetch_ffmpeg,
                 split: Split::resolve(args.split_chapters, args.split_seconds, args.split_parts)?,
+                tuning: args.tuning.into_tuning(cpu_model),
             };
             pipeline::run(&opts)
         }
-        Some(Command::Emit(args)) => pipeline::emit_audio(
-            &args.audiobook,
-            &args.output,
-            &args.model.unwrap_or_else(pipeline::default_model_path),
-            args.device.into_device(),
-            args.max_seconds,
-            args.download,
-        ),
+        Some(Command::Emit(args)) => {
+            let (model, cpu_model) = pipeline::model_choice(args.model, args.download);
+            pipeline::emit_audio(
+                &args.audiobook,
+                &args.output,
+                &model,
+                args.device.into_device(),
+                args.tuning.into_tuning(cpu_model),
+                args.max_seconds,
+                args.download,
+            )
+        }
         Some(Command::Align(args)) => {
             let opts = RunOptions {
                 audiobook: args.audiobook,
@@ -221,6 +256,7 @@ fn dispatch() -> Result<()> {
                 download: false,
                 fetch_ffmpeg: args.fetch_ffmpeg,
                 split: Split::resolve(args.split_chapters, args.split_seconds, args.split_parts)?,
+                tuning: Default::default(),
             };
             pipeline::align_book(&opts)
         }

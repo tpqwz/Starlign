@@ -1,4 +1,4 @@
-# Build Linux, Windows, and both Mac kinds from this source, then attach
+# Build Linux, Windows, and Apple Silicon Macs from this source, then attach
 # the packs to a GitHub release. Linux runs the tests, including EPUBCheck,
 # first. A failing test blocks the release. A push to main refreshes the alpha release.
 # A tag named v* publishes that tag as a prerelease. Weights and CUDA stay out.
@@ -29,20 +29,22 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            archive: onnxruntime-linux-x64-1.22.0
+            archive: onnxruntime-linux-x64-1.32.0
             ext: tgz
+            ort: 1.32.0
+            webgpu: manylinux_2_28_x86_64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            archive: onnxruntime-win-x64-1.22.0
+            archive: onnxruntime-win-x64-1.32.0
             ext: zip
+            ort: 1.32.0
+            webgpu: win_amd64
           - os: macos-latest
             target: aarch64-apple-darwin
-            archive: onnxruntime-osx-arm64-1.22.0
+            archive: onnxruntime-osx-arm64-1.32.0
             ext: tgz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            archive: onnxruntime-osx-x86_64-1.22.0
-            ext: tgz
+            ort: 1.32.0
+            webgpu: macosx_14_0_universal2
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -71,9 +73,9 @@ jobs:
       - name: Build
         working-directory: starlign
         run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Pack with ONNX Runtime 1.22
+      - name: Pack with ONNX Runtime ${{ matrix.ort }}
         shell: bash
-        run: bash .github/pack-release.sh "${{ matrix.target }}" "${{ matrix.archive }}" "${{ matrix.ext }}"
+        run: bash .github/pack-release.sh "${{ matrix.target }}" "${{ matrix.archive }}" "${{ matrix.ext }}" "${{ matrix.ort }}" "${{ matrix.webgpu }}"
       - uses: actions/upload-artifact@v4
         with:
           name: starlign-${{ matrix.target }}
@@ -104,11 +106,11 @@ jobs:
           printf '%s\n' \
             "Alpha build." \
             "" \
-            "Linux, Windows, and both kinds of Mac. Each zip holds the tool and the official ONNX Runtime 1.22 CPU library in lib/. The speech weights are not in the zip. CUDA is not in the zip. Mac builds run on the CPU only." \
+            "Linux, Windows, and Apple Silicon Macs. Each zip holds the tool, the official ONNX Runtime 1.32 CPU library, and Microsoft's WebGPU plugin in lib/, for --device webgpu on any GPU. The speech weights are not in the zip. CUDA is not in the zip. Microsoft no longer builds ONNX Runtime for Intel Macs, so there is no Intel Mac zip. Intel Mac users can build from source." \
             > notes.md
           files=(dist/*/*.zip)
-          if [ "${#files[@]}" -ne 4 ]; then
-            echo "expected 4 packs, found ${#files[@]}" >&2
+          if [ "${#files[@]}" -ne 3 ]; then
+            echo "expected 3 packs, found ${#files[@]}" >&2
             printf '%s\n' "${files[@]}" >&2
             exit 1
           fi

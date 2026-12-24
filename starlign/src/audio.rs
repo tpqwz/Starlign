@@ -1,6 +1,7 @@
 //! Decode an audiobook to 16 kHz mono PCM without ffmpeg.
 //!
-//! Symphonia reads m4b/mp4/aac, mp3, flac, ogg vorbis, and wav. Rubato resamples
+//! Symphonia reads m4b/mp4/aac, mp3, flac, ogg vorbis, and wav. Opus, in Ogg or
+//! WebM, goes through libopus, which is built into the binary. Rubato resamples
 //! to 16 kHz. Samples are written as little-endian f32 so a long book is not held
 //! in memory twice. Clip times later divide the 16 kHz sample index by 16000,
 //! which matches original playback time after the resampler delay is removed.
@@ -12,7 +13,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::{CodecRegistry, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
@@ -163,7 +164,18 @@ fn audio_files(input: &Path) -> Result<Vec<PathBuf>> {
 fn is_audio(path: &Path) -> bool {
     matches!(
         extension(path).as_str(),
-        "m4b" | "m4a" | "mp4" | "mp3" | "flac" | "ogg" | "oga" | "wav" | "aac" | "opus"
+        "m4b"
+            | "m4a"
+            | "mp4"
+            | "mp3"
+            | "flac"
+            | "ogg"
+            | "oga"
+            | "wav"
+            | "aac"
+            | "opus"
+            | "webm"
+            | "weba"
     )
 }
 
@@ -172,6 +184,7 @@ pub fn media_type_of(path: &Path) -> String {
         "mp3" => "audio/mpeg",
         "flac" => "audio/flac",
         "ogg" | "oga" | "opus" => "audio/ogg",
+        "webm" | "weba" => "audio/webm",
         "wav" => "audio/wav",
         _ => "audio/mp4",
     }
@@ -354,6 +367,17 @@ impl PcmWriter {
     }
 }
 
+/// Symphonia's decoders plus libopus.
+fn codecs() -> &'static CodecRegistry {
+    static REGISTRY: std::sync::OnceLock<CodecRegistry> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_all::<symphonia_adapter_libopus::OpusDecoder>();
+        registry
+    })
+}
+
 fn decode_file(path: &Path, writer: &mut PcmWriter) -> Result<()> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -383,7 +407,7 @@ fn decode_file(path: &Path, writer: &mut PcmWriter) -> Result<()> {
     // Resampling from the advertised rate plays the book at double speed.
     let fallback_rate = track.codec_params.sample_rate.unwrap_or(0);
     let track_id = track.id;
-    let mut decoder = symphonia::default::get_codecs()
+    let mut decoder = codecs()
         .make(&codec_params, &DecoderOptions::default())
         .with_context(|| format!("decoder for {}", path.display()))?;
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
@@ -532,6 +556,27 @@ mod tests {
     }
 
     #[test]
+    fn decodes_ogg_opus_through_libopus() {
+        let dir = std::env::temp_dir().join(format!("starlign-opus-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let opus = dir.join("tone.opus");
+        std::fs::write(&opus, include_bytes!("testdata/tone.opus")).unwrap();
+        let pcm = dir.join("out.f32");
+        let timeline = decode_audiobook(&opus, &pcm, None).unwrap();
+        assert!(
+            (timeline.samples() as f64 - 32000.0).abs() < 400.0,
+            "a 2 s tone gave {} samples",
+            timeline.samples()
+        );
+        assert_eq!(timeline.tracks[0].media_type, "audio/ogg");
+        let samples = read_pcm_range(&pcm, 8000, 24000).unwrap();
+        let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+        assert!(rms > 0.05, "the tone decoded to near silence (rms {rms})");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_two_byte_aac_config_with_a_core_coder_flag_still_decodes() {
         use symphonia::core::codecs::{CodecParameters, CODEC_TYPE_AAC};
         let mut params = CodecParameters::new();
@@ -541,7 +586,7 @@ mod tests {
             .with_extra_data(vec![0x12, 0x12].into_boxed_slice());
         repair_aac_config(&mut params);
         assert_eq!(params.extra_data.as_deref(), Some(&[0x12, 0x10][..]));
-        symphonia::default::get_codecs()
+        codecs()
             .make(&params, &DecoderOptions::default())
             .expect("decoder");
 
