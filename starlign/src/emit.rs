@@ -305,7 +305,8 @@ fn open_session(env: &ort::environment::Environment, path: &Path, cuda: bool) ->
                 // Heuristic search fails on this cuDNN for the wav2vec positional
                 // convolution (HEURISTIC_QUERY_FAILED). The default algorithm runs.
                 .with_conv_algorithm_search(ort::ep::cuda::ConvAlgorithmSearch::Default)
-                .build()])
+                .build()
+                .error_on_failure()])
             .map_err(|err| anyhow!("cuda provider: {err}"))?;
     } else {
         builder = builder
