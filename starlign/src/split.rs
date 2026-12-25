@@ -66,7 +66,7 @@ impl Split {
 
 /// Grid lines for a duration or equal-parts split, covering `[start, end]`.
 pub fn nominal_slices(split: Split, start: f64, end: f64) -> Result<Vec<(f64, f64)>> {
-    if !(end > start) {
+    if end.is_nan() || start.is_nan() || end <= start {
         bail!("the audiobook has no duration to split");
     }
     match split {
@@ -235,6 +235,12 @@ impl Cache {
         Self {
             open: HashMap::new(),
         }
+    }
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -1565,7 +1571,7 @@ fn begin_stco(out: &mut Vec<u8>, count: usize) -> usize {
     be32(out, 0);
     be32(out, count as u32);
     let entries = out.len();
-    out.extend(std::iter::repeat(0u8).take(count * 4));
+    out.extend(std::iter::repeat_n(0u8, count * 4));
     end_box(out, at);
     entries
 }
@@ -1589,7 +1595,7 @@ fn begin_box(out: &mut Vec<u8>, typ: &[u8; 4]) -> usize {
     at
 }
 
-fn end_box(out: &mut Vec<u8>, at: usize) {
+fn end_box(out: &mut [u8], at: usize) {
     let size = (out.len() - at) as u32;
     out[at..at + 4].copy_from_slice(&size.to_be_bytes());
 }
@@ -1616,7 +1622,7 @@ mod tests {
         let mut bytes = Vec::new();
         let mut sizes = Vec::new();
         for marker in markers {
-            bytes.extend(std::iter::repeat(marker).take(8));
+            bytes.extend(std::iter::repeat_n(marker, 8));
             sizes.push(8u32);
         }
         let durations = vec![16_000u32; 4];
@@ -1789,7 +1795,7 @@ mod tests {
         let mut bytes = Vec::new();
         for marker in [0x11u8, 0x22, 0x33, 0x44] {
             bytes.extend_from_slice(&header);
-            bytes.extend(std::iter::repeat(marker).take(frame.size as usize - 4));
+            bytes.extend(std::iter::repeat_n(marker, frame.size as usize - 4));
         }
         std::fs::write(&source, &bytes).unwrap();
         let frame_secs = 1152.0 / 44100.0;

@@ -714,6 +714,7 @@ fn keep_sentence(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn time_word(
     word: &epub::WordMark,
     found: &Found,
@@ -903,19 +904,13 @@ pub(crate) fn finalize_spans(
                 }
             }
             (Some(left), None) => {
-                for slot in index..end {
-                    placed[slot] = Some((left, left));
-                }
+                placed[index..end].fill(Some((left, left)));
             }
             (None, Some(right)) => {
-                for slot in index..end {
-                    placed[slot] = Some((right, right));
-                }
+                placed[index..end].fill(Some((right, right)));
             }
             (None, None) => {
-                for slot in index..end {
-                    placed[slot] = Some((origin, origin));
-                }
+                placed[index..end].fill(Some((origin, origin)));
             }
         }
         index = end;
@@ -1002,6 +997,7 @@ pub fn default_model_path() -> PathBuf {
     ];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models/mms-fp16.onnx"));
             candidates.push(dir.join("../../../models/mms-fp16.onnx"));
             candidates.push(dir.join("../../models/mms-fp16.onnx"));
         }

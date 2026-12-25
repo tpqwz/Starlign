@@ -1,4 +1,4 @@
-# Build Linux, Windows, and Apple Silicon Macs from this source, then attach
+# Build Linux and Windows from this source, then attach
 # the packs to a GitHub release. Linux runs the tests, including EPUBCheck,
 # first. A failing test blocks the release. A push to main refreshes the alpha release.
 # A tag named v* publishes that tag as a prerelease. Weights and CUDA stay out.
@@ -39,12 +39,8 @@ jobs:
             ext: zip
             ort: 1.32.0
             webgpu: win_amd64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            archive: onnxruntime-osx-arm64-1.32.0
-            ext: tgz
-            ort: 1.32.0
-            webgpu: macosx_14_0_universal2
+          # Macs are left out for now: GitHub's macOS arm64 runners were often not
+          # free, and the cancelled job blocked the release. See docs/macos.md.
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -79,12 +75,49 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: starlign-${{ matrix.target }}
-          path: starlign-${{ matrix.target }}.zip
+          path: |
+            starlign-${{ matrix.target }}.zip
+            starlign-${{ matrix.target }}-webgpu.zip
           if-no-files-found: error
+
+  models:
+    name: Speech model release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload the model once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view models >/dev/null 2>&1; then
+            gh release create models --latest=false --target "${GITHUB_SHA}" \
+              --title "Speech model: MMS-300M (CC-BY-NC 4.0)" --notes-file .github/model-notes.md
+          fi
+          have=$(gh release view models --json assets -q '.assets[].name')
+          base=https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX/resolve/main/onnx
+          upload() {
+            local name=$1 source=$2 sum=$3
+            if grep -qx "$name" <<<"$have"; then
+              echo "$name is already on the models release"
+              return
+            fi
+            curl -fL --retry 3 -o "$name" "$base/$source"
+            echo "$sum  $name" | sha256sum -c -
+            gh release upload models "$name"
+            rm "$name"
+          }
+          upload mms-fp32.onnx model.onnx 429e5d05c62acc8a9264db874a1b131e359fc626e40c253ac7b1fe52b11149b4
+          upload mms-fp16.onnx model_fp16.onnx e98082b382375f3528ec7514e175b5cd0eb77fcc4d4531a7142b9e45a1ce6deb
 
   publish:
     name: Publish release
     needs: build
+    # Publish what built, so one failed platform does not block the others.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,17 +136,38 @@ jobs:
           else
             tag="alpha"
           fi
-          printf '%s\n' \
-            "Alpha build." \
-            "" \
-            "Linux, Windows, and Apple Silicon Macs. Each zip holds the tool, the official ONNX Runtime 1.32 CPU library, and Microsoft's WebGPU plugin in lib/, for --device webgpu on any GPU. The speech weights are not in the zip. CUDA is not in the zip. Microsoft no longer builds ONNX Runtime for Intel Macs, so there is no Intel Mac zip. Intel Mac users can build from source." \
-            > notes.md
-          files=(dist/*/*.zip)
-          if [ "${#files[@]}" -ne 3 ]; then
-            echo "expected 3 packs, found ${#files[@]}" >&2
-            printf '%s\n' "${files[@]}" >&2
+          files=()
+          missing=()
+          for pair in "x86_64-unknown-linux-gnu:Linux" "x86_64-pc-windows-msvc:Windows"; do
+            target=${pair%%:*}
+            zip="dist/starlign-$target/starlign-$target.zip"
+            if [ -f "$zip" ]; then
+              files+=("$zip" "dist/starlign-$target/starlign-$target-webgpu.zip")
+            else
+              missing+=("${pair#*:}")
+            fi
+          done
+          # Only the Linux job runs the tests, so nothing ships without it.
+          if [ ! -f dist/starlign-x86_64-unknown-linux-gnu/starlign-x86_64-unknown-linux-gnu.zip ]; then
+            echo "the Linux build, which runs the tests, did not finish" >&2
             exit 1
           fi
+          {
+            echo "Alpha build."
+            echo
+            echo "Each platform has two zips. Take the plain one unless you want WebGPU."
+            echo
+            echo "- \`starlign-<platform>.zip\`: the tool and the official ONNX Runtime 1.32 library. It runs on the CPU, and on NVIDIA cards if you add the CUDA libraries to lib/."
+            echo "- \`starlign-<platform>-webgpu.zip\`: the same, plus Microsoft's WebGPU plugin in lib/, for \`--device webgpu\` on any GPU (about 7 MB more on Linux)."
+            echo
+            echo "There is no Mac zip yet. Mac users can build from source; see docs/macos.md."
+            echo
+            echo "The speech model is not in the zips. Starlign fetches it when you ask, or you can download it once from the [models release](https://github.com/${GH_REPO}/releases/tag/models) (CC-BY-NC 4.0) and put it in a models folder beside the tool."
+            if [ "${#missing[@]}" -gt 0 ]; then
+              echo
+              echo "Not in this build: $(IFS=,; echo "${missing[*]}" | sed 's/,/, /g'). Its build did not finish. The next push to main tries again."
+            fi
+          } > notes.md
           if [ "$tag" = "alpha" ] && gh release view alpha >/dev/null 2>&1; then
             gh release delete alpha --yes --cleanup-tag
           fi

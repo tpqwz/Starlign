@@ -553,7 +553,7 @@ fn register_webgpu(env: &ort::environment::Environment) -> Result<()> {
     let plugin = dir.join(runtime::webgpu_provider_file());
     if !plugin.is_file() {
         bail!(
-            "{} is not in {}",
+            "WebGPU needs {} in {}. It comes in the starlign-<platform>-webgpu zip on https://github.com/tpqwz/Starlign/releases/tag/alpha",
             runtime::webgpu_provider_file(),
             dir.display()
         );

@@ -1,0 +1,51 @@
+# Checks for pull requests and branches. The Release workflow only runs on main,
+# so this is what catches a broken or unformatted change before it gets there.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Format, lint, and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: starlign
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Linux build libraries
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config cmake libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libgl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: starlign
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: EPUBCheck
+        working-directory: .
+        run: |
+          curl -fL --retry 3 -o "$RUNNER_TEMP/epubcheck.zip" https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip
+          python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$RUNNER_TEMP/epubcheck.zip" "$RUNNER_TEMP/epubcheck"
+      - name: Test
+        env:
+          EPUBCHECK_JAR: ${{ runner.temp }}/epubcheck/epubcheck-5.4.0/epubcheck.jar
+        run: cargo test --locked

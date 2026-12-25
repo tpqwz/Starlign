@@ -1,6 +1,7 @@
 #!/bin/bash
-# Pack starlign with the official ONNX Runtime CPU library beside it, and the
-# WebGPU plugin when Microsoft publishes one for the platform.
+# Pack starlign with the official ONNX Runtime CPU library beside it. Makes
+# starlign-<target>.zip, and starlign-<target>-webgpu.zip as well when a WebGPU
+# wheel tag is given.
 # Usage: pack-release.sh <rust-target> <ort-archive-name> <tgz|zip> <ort-version> [webgpu-wheel-tag]
 set -euo pipefail
 
@@ -51,7 +52,9 @@ found=0
 for file in "$libdir"/*; do
   base="$(basename "$file")"
   case "$base" in
-    *.so | *.so.* | *.dll | *.dylib)
+    # Versioned names are links to the same file. Copying each would triple the size.
+    *.so.* | *.[0-9]*.dylib) ;;
+    *.so | *.dll | *.dylib)
       cp -L "$file" "$stage/lib/$base"
       found=1
       ;;
@@ -63,9 +66,43 @@ if [ "$found" -ne 1 ]; then
   exit 1
 fi
 
+bindir="starlign/target/${target}/release"
+if [ -f "${bindir}/starlign.exe" ]; then
+  cp -a "${bindir}/starlign.exe" "$stage/starlign.exe"
+elif [ -f "${bindir}/starlign" ]; then
+  cp -a "${bindir}/starlign" "$stage/starlign"
+  chmod +x "$stage/starlign"
+else
+  echo "built binary not found in ${bindir}" >&2
+  exit 1
+fi
+
+zip_stage() {
+  rm -f "$1.zip"
+  py - "$1" << 'PY'
+import os, sys, zipfile
+stage = sys.argv[1]
+out = stage + ".zip"
+with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    for dirpath, _, names in os.walk(stage):
+        for name in sorted(names):
+            full = os.path.join(dirpath, name)
+            arc = os.path.relpath(full, ".").replace("\\", "/")
+            zf.write(full, arc)
+PY
+  test -s "$1.zip"
+}
+
+# The lean zip: the tool and ONNX Runtime, for the CPU, and CUDA if you add it.
+zip_stage "$stage"
+
 if [ -n "$wheel_tag" ]; then
-  # The WebGPU plugin ships only as a Python wheel. Its library files go beside ONNX Runtime.
-  py - "$webgpu_version" "$wheel_tag" "$stage/lib" << 'PY'
+  # The WebGPU zip adds Microsoft's plugin. It ships only as a Python wheel, so its
+  # library files are taken from that and put beside ONNX Runtime.
+  web="${stage}-webgpu"
+  rm -rf "$web"
+  cp -a "$stage" "$web"
+  py - "$webgpu_version" "$wheel_tag" "$web/lib" << 'PY'
 import io, json, os, sys, urllib.request, zipfile
 version, tag, dest = sys.argv[1:]
 meta = json.load(urllib.request.urlopen(f"https://pypi.org/pypi/onnxruntime-ep-webgpu/{version}/json"))
@@ -89,29 +126,5 @@ if not copied:
     sys.exit(f"no WebGPU plugin files in {wheel['filename']}")
 print(f"WebGPU plugin {version}: {copied} files from {wheel['filename']}")
 PY
+  zip_stage "$web"
 fi
-
-bindir="starlign/target/${target}/release"
-if [ -f "${bindir}/starlign.exe" ]; then
-  cp -a "${bindir}/starlign.exe" "$stage/starlign.exe"
-elif [ -f "${bindir}/starlign" ]; then
-  cp -a "${bindir}/starlign" "$stage/starlign"
-  chmod +x "$stage/starlign"
-else
-  echo "built binary not found in ${bindir}" >&2
-  exit 1
-fi
-
-rm -f "${stage}.zip"
-py - "$stage" << 'PY'
-import os, sys, zipfile
-stage = sys.argv[1]
-out = stage + ".zip"
-with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-    for dirpath, _, names in os.walk(stage):
-        for name in names:
-            full = os.path.join(dirpath, name)
-            arc = os.path.relpath(full, ".").replace("\\", "/")
-            zf.write(full, arc)
-PY
-test -s "${stage}.zip"

@@ -195,11 +195,10 @@ impl Book {
                 continue;
             };
             let xml = String::from_utf8_lossy(bytes).into_owned();
-            let linear = doc
+            let linear = !doc
                 .attr(*child, "linear")
                 .unwrap_or_default()
-                .to_ascii_lowercase()
-                != "no";
+                .eq_ignore_ascii_case("no");
             pending.push((idref.to_string(), href, zip_path, properties, xml, linear));
         }
         let spine_len = pending.len();
@@ -519,7 +518,7 @@ fn timeline_bounds(tracks: &[Track]) -> Result<(f64, f64)> {
         .iter()
         .map(|track| track.start_secs() + track.duration_secs())
         .fold(f64::NEG_INFINITY, f64::max);
-    if !(end > start) {
+    if end.is_nan() || start.is_nan() || end <= start {
         bail!("the audiobook has no duration to split");
     }
     Ok((start, end))
@@ -1159,17 +1158,11 @@ fn next_boundary(text: &str, pos: usize) -> usize {
     next
 }
 
-fn apply_segments(
-    doc: &mut Document,
-    segs: &HashMap<usize, Vec<(usize, usize, Option<usize>)>>,
-    attr: &str,
-) {
-    fn rewrite(
-        doc: &mut Document,
-        idx: usize,
-        segs: &HashMap<usize, Vec<(usize, usize, Option<usize>)>>,
-        attr: &str,
-    ) {
+/// Per text node: the slices `(start, end, sentence)` to wrap.
+type Segments = HashMap<usize, Vec<(usize, usize, Option<usize>)>>;
+
+fn apply_segments(doc: &mut Document, segs: &Segments, attr: &str) {
+    fn rewrite(doc: &mut Document, idx: usize, segs: &Segments, attr: &str) {
         let children = doc.children(idx).to_vec();
         let mut new_children = Vec::new();
         for child in children {
@@ -1329,7 +1322,7 @@ fn regroup(doc: &mut Document, idx: usize, attr: &str) {
         // another span nests the same sentence and counts its letters twice.
         let wraps_block = nodes
             .iter()
-            .any(|node| doc.is_element(*node) && is_block(&local_name(doc.name(*node))));
+            .any(|node| doc.is_element(*node) && is_block(local_name(doc.name(*node))));
         if wraps_block {
             new_children.extend(nodes);
             continue;
@@ -1498,18 +1491,8 @@ fn append_pieces(doc: &Document, idx: usize, flat: &mut String, pieces: &mut Vec
     }
 }
 
-fn apply_segments_under(
-    doc: &mut Document,
-    root: usize,
-    segs: &HashMap<usize, Vec<(usize, usize, Option<usize>)>>,
-    attr: &str,
-) {
-    fn rewrite(
-        doc: &mut Document,
-        idx: usize,
-        segs: &HashMap<usize, Vec<(usize, usize, Option<usize>)>>,
-        attr: &str,
-    ) {
+fn apply_segments_under(doc: &mut Document, root: usize, segs: &Segments, attr: &str) {
+    fn rewrite(doc: &mut Document, idx: usize, segs: &Segments, attr: &str) {
         let children = doc.children(idx).to_vec();
         let mut new_children = Vec::new();
         for child in children {
@@ -1712,10 +1695,10 @@ fn ensure_stylesheet(doc: &mut Document) {
     let heads = doc.elements_named("head");
     let Some(&head) = heads.first() else { return };
     for child in doc.children(head) {
-        if local_name(doc.name(*child)) == "link" {
-            if doc.attr(*child, "href").as_deref() == Some("Styles/starlign-readaloud.css") {
-                return;
-            }
+        if local_name(doc.name(*child)) == "link"
+            && doc.attr(*child, "href").as_deref() == Some("Styles/starlign-readaloud.css")
+        {
+            return;
         }
     }
     let link = doc.create_element(
@@ -2007,10 +1990,8 @@ fn content_types_of(xml: &str) -> Vec<String> {
     let mut typed = HashMap::new();
     outermost_types(&doc, body, &mut typed);
     for (kind, len) in typed {
-        if total == 0 || len * 2 >= total {
-            if !found.iter().any(|have| have == &kind) {
-                found.push(kind);
-            }
+        if (total == 0 || len * 2 >= total) && !found.iter().any(|have| have == &kind) {
+            found.push(kind);
         }
     }
     found
@@ -2229,11 +2210,12 @@ fn clip_past_audio(href: &str, span: &OverlaySpan, tracks: &[Track]) -> Option<C
     for track in tracks {
         let file_start = track.start_secs();
         let file_end = file_start + track.duration_secs();
-        if span.end > file_start + 1e-4 && span.start < file_end - 1e-4 {
-            if covered_end.is_none_or(|end: f64| file_end > end) {
-                covered_end = Some(file_end);
-                file = track.epub_name.clone();
-            }
+        if span.end > file_start + 1e-4
+            && span.start < file_end - 1e-4
+            && covered_end.is_none_or(|end: f64| file_end > end)
+        {
+            covered_end = Some(file_end);
+            file = track.epub_name.clone();
         }
     }
     let (file, past) = match covered_end {
@@ -2814,7 +2796,7 @@ mod tests {
             end: 0.9,
             kind: SpanKind::Matched,
         };
-        assert!(clip_past_audio("c.xhtml", &inside, &[track.clone()]).is_none());
+        assert!(clip_past_audio("c.xhtml", &inside, std::slice::from_ref(&track)).is_none());
         let over = OverlaySpan {
             id: "s1".into(),
             start: 0.2,

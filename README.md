@@ -16,7 +16,8 @@ The window holds audiobook-and-EPUB pairs and runs them one after another. The b
 - **The window opens on Wayland.** It used to say "DISPLAY is not set". Both X11 and Wayland work now.
 - **Books in other languages.** Starlign was checked on eleven languages, and all of them line up well. See [Tests](#tests). It reads each book's language from the EPUB. Numbers written as digits are spoken as English words only in English text. The skip rules for contents, copyright, notes, and the like now know those titles in ten more languages.
 - **Any GPU, through WebGPU.** Pick WebGPU in the window, or pass `--device webgpu`. It runs on Vulkan, Direct3D 12, or Metal, so AMD, Intel, and Apple GPUs can help. See [Speed](#speed).
-- **ONNX Runtime 1.32.** The zips now carry ONNX Runtime 1.32 and its WebGPU add-on. The 1.22 that came before could abort on machines with no GPU. If an older ONNX Runtime is found, Starlign stops and says where to get the new one.
+- **Two zips for each system.** The plain zip is the lean one: the tool and ONNX Runtime 1.32, about 20 MB on Linux. The `-webgpu` zip adds Microsoft's WebGPU add-on, for any GPU. The speech model is a separate download, so you take only what you need. See [Downloads](#downloads).
+- **ONNX Runtime 1.32.** The zips now carry ONNX Runtime 1.32. The 1.22 that came before could abort on machines with no GPU. If an older ONNX Runtime is found, Starlign stops and says where to get the new one.
 - **Honest device report.** Starlign said "cuda" on machines where CUDA had failed to load. It now says "cpu" when it runs on the CPU.
 - **Scratch file is safe.** The decoded sound used to go to `/tmp`, which is held in memory on many Linux systems, and a long book could fill it. It now sits beside your output, and it is removed if a run fails.
 - **Use all your cores.** The old cap of 16 threads is gone. New flags `--threads` and `--batch` are on `run` and `emit`. See [Speed](#speed).
@@ -71,10 +72,12 @@ Skipped chapters were not read aloud, or had no match. A guessed sentence was ti
 
 The net is MMS-300M, in ONNX. It was trained on speech in over a thousand languages, and it writes 31 Latin letters. Text in other scripts, such as Russian, is turned into Latin letters before matching. The weights are not in this tree. They are CC-BY-NC 4.0. The tool fetches them only when you ask, and it says so. In the window, "Download the model if it is missing" starts on. From the shell, pass `--download`.
 
+For a machine with no network, or to fetch it only once, the [models release](https://github.com/tpqwz/Starlign/releases/tag/models) holds both copies, `mms-fp32.onnx` and `mms-fp16.onnx`. Put them in a folder named `models` beside the tool. That release has the license and the credits.
+
 The device choice is Auto, CPU, CUDA, or WebGPU:
 
 - **Auto** uses CUDA when that ONNX Runtime add-on loads from the folder beside the tool. Otherwise it uses the CPU.
-- **WebGPU** runs on any GPU through Vulkan, Direct3D 12, or Metal. Its add-on is in the zip. Auto does not pick it, because a software graphics driver can look like a GPU and run far slower than the CPU.
+- **WebGPU** runs on any GPU through Vulkan, Direct3D 12, or Metal. Its add-on is in the `-webgpu` zip. Auto does not pick it, because a software graphics driver can look like a GPU and run far slower than the CPU.
 - CUDA is not in the zip. To add it, take the libraries from the ONNX Runtime 1.32 GPU download.
 
 There are two copies of the net. The fp16 copy (about 630 MB) is the main one and suits a GPU. The fp32 copy (about 1.3 GB) runs twice as fast on a CPU. It sits beside the fp16 copy as `mms-fp32.onnx`. When a run lands on the CPU:
@@ -116,13 +119,13 @@ Other languages were checked against the [ReadBeyond samples](https://readbeyond
 | Russian | Ангелочек | 852 | all | 0.52 s | 91.5% | 6.4 s |
 | Danish | Udvalgte Danske Eventyr | 718 | 99.4% | 0.47 s | 98.5% | 2.2 s |
 | Dutch | Willem Tell | 503 | 99.0% | 0.27 s | 97.0% | 1.9 s |
-| French | Le Tour du monde en quatre-vingts jours | 733 | 99.5% | 0.27 s | 98.1% | 2.4 s |
+| French | Le Tour du monde en quatre-vingts jours | 733 | 99.5% | 0.27 s | 98.6% | 2.0 s |
 | German | Der abenteuerliche Simplicissimus | 560 | 97.9% | 0.33 s | 98.0% | 1.7 s |
-| Portuguese | A Mão e a Luva | 655 | 97.4% | 0.45 s | 97.5% | 4.7 s |
-| Spanish | El Capitán Veneno | 672 | 99.0% | 0.31 s | 94.7% | 4.1 s |
+| Portuguese | A Mão e a Luva | 655 | 98.2% | 0.45 s | 97.5% | 2.4 s |
+| Spanish | El Capitán Veneno | 672 | 99.4% | 0.31 s | 94.6% | 4.1 s |
 | Swedish | Göteborgsflickor och andra historier | 575 | 99.0% | 0.35 s | 99.3% | 2.1 s |
 
-The Italian worst case is the book's first line. ReadBeyond starts it at 0:00, over the LibriVox opening words, and Starlign starts it 14 s later, when the reader gets to it. Every other line in that book is within 1.7 s. These books hold almost no numbers written as digits, so the new digit rule did not change them.
+The Italian worst case is the book's first line. ReadBeyond starts it at 0:00, over the LibriVox opening words, and Starlign starts it 14 s later, when the reader gets to it. Every other line in that book is within 1.7 s. All eleven were run again on the final build, with the digit rule and the skip titles in each language. The English, Italian, Polish, Russian, Danish, Dutch, German, and Swedish books scored the same. French, Portuguese, and Spanish improved a little, because the skip titles now catch their front matter.
 
 ## Speed
 
@@ -147,6 +150,18 @@ Measured on 10 minutes of audio, on a Xeon Gold 6240 with 18 cores. Speed is how
 
 WebGPU has so far been run only on lavapipe, a software Vulkan driver that uses the CPU, so its speed there (0.13x) says nothing about a real GPU. What it does show is that the WebGPU path gives the same answers: the letter it ranks first matches the CPU's on 99.2% of sound frames. A GPU uses the fp16 model. Reports from real AMD, Intel, or Apple GPUs are welcome.
 
+## Downloads
+
+Built tools are on the [alpha release](https://github.com/tpqwz/Starlign/releases/tag/alpha), for Linux and Windows. Take what you need:
+
+| File | What is in it | Take it when |
+|---|---|---|
+| `starlign-<system>.zip` | The tool and ONNX Runtime 1.32 | You use the CPU, or an NVIDIA card (add the CUDA libraries to `lib/`) |
+| `starlign-<system>-webgpu.zip` | The same, plus the WebGPU add-on (about 7 MB more on Linux) | You want an AMD, Intel, or Apple GPU |
+| `mms-fp32.onnx`, `mms-fp16.onnx` on the [models release](https://github.com/tpqwz/Starlign/releases/tag/models) | The speech net | You want it without a download at run time. Put it in a `models` folder beside the tool |
+
+The speech model is never in the tool zips, because it is large and its license is non-commercial. See [Speech net](#speech-net).
+
 ## Build
 
 You need Rust, a C compiler, and CMake. CMake builds libopus, the Opus decoder, into the tool. From `starlign/`:
@@ -155,7 +170,11 @@ You need Rust, a C compiler, and CMake. CMake builds libopus, the Opus decoder, 
 cargo build --release --locked
 ```
 
-Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A push to main makes GitHub build Linux, Windows, and Apple Silicon Macs, and attach the zips to the alpha release. Microsoft no longer builds ONNX Runtime 1.32 for Intel Macs, so there is no Intel Mac zip. Intel Macs can still build from source. Each zip has ONNX Runtime 1.32 and its WebGPU add-on beside the tool. The speech weights are not in the zip. CUDA is not in the zip.
+For your own runs, `cargo build --profile fast` gives an optimized tool that rebuilds in about 2 seconds after an edit, where a release build takes about 45. It skips the whole-program pass. Alignment runs just as fast, and the speech net runs in ONNX Runtime either way.
+
+Pull requests are checked with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. Run those first and the check passes.
+
+Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A push to main makes GitHub build Linux and Windows, and attach the zips to the alpha release. There is no Mac zip for now, so Macs build from source.
 
 This tree holds the source. The built tools are not kept here.
 

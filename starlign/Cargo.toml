@@ -36,3 +36,10 @@ symphonia-adapter-libopus = "0.2.9"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Optimized but quick to rebuild, for local runs: cargo build --profile fast
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

@@ -566,7 +566,7 @@ fn localized_verdict(title: &str, zone: Zone) -> Option<Verdict> {
 }
 
 fn exact(title: &str, options: &[&str]) -> bool {
-    options.iter().any(|option| *option == title)
+    options.contains(&title)
 }
 
 fn filename_signal(href: &str, zone: Zone) -> Option<Signal> {
