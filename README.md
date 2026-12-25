@@ -119,13 +119,13 @@ Other languages were checked against the [ReadBeyond samples](https://readbeyond
 | Russian | Ангелочек | 852 | all | 0.52 s | 91.5% | 6.4 s |
 | Danish | Udvalgte Danske Eventyr | 718 | 99.4% | 0.47 s | 98.5% | 2.2 s |
 | Dutch | Willem Tell | 503 | 99.0% | 0.27 s | 97.0% | 1.9 s |
-| French | Le Tour du monde en quatre-vingts jours | 733 | 99.5% | 0.27 s | 98.1% | 2.4 s |
+| French | Le Tour du monde en quatre-vingts jours | 733 | 99.5% | 0.27 s | 98.6% | 2.0 s |
 | German | Der abenteuerliche Simplicissimus | 560 | 97.9% | 0.33 s | 98.0% | 1.7 s |
-| Portuguese | A Mão e a Luva | 655 | 97.4% | 0.45 s | 97.5% | 4.7 s |
-| Spanish | El Capitán Veneno | 672 | 99.0% | 0.31 s | 94.7% | 4.1 s |
+| Portuguese | A Mão e a Luva | 655 | 98.2% | 0.45 s | 97.5% | 2.4 s |
+| Spanish | El Capitán Veneno | 672 | 99.4% | 0.31 s | 94.6% | 4.1 s |
 | Swedish | Göteborgsflickor och andra historier | 575 | 99.0% | 0.35 s | 99.3% | 2.1 s |
 
-The Italian worst case is the book's first line. ReadBeyond starts it at 0:00, over the LibriVox opening words, and Starlign starts it 14 s later, when the reader gets to it. Every other line in that book is within 1.7 s. These books hold almost no numbers written as digits, so the new digit rule did not change them.
+The Italian worst case is the book's first line. ReadBeyond starts it at 0:00, over the LibriVox opening words, and Starlign starts it 14 s later, when the reader gets to it. Every other line in that book is within 1.7 s. All eleven were run again on the final build, with the digit rule and the skip titles in each language. The English, Italian, Polish, Russian, Danish, Dutch, German, and Swedish books scored the same. French, Portuguese, and Spanish improved a little, because the skip titles now catch their front matter.
 
 ## Speed
 
