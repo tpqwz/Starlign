@@ -75,7 +75,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: starlign-${{ matrix.target }}
-          path: starlign-${{ matrix.target }}.zip
+          path: |
+            starlign-${{ matrix.target }}.zip
+            starlign-${{ matrix.target }}-webgpu.zip
           if-no-files-found: error
 
   models:
@@ -140,7 +142,7 @@ jobs:
             target=${pair%%:*}
             zip="dist/starlign-$target/starlign-$target.zip"
             if [ -f "$zip" ]; then
-              files+=("$zip")
+              files+=("$zip" "dist/starlign-$target/starlign-$target-webgpu.zip")
             else
               missing+=("${pair#*:}")
             fi
@@ -153,7 +155,12 @@ jobs:
           {
             echo "Alpha build."
             echo
-            echo "Each zip holds the tool, the official ONNX Runtime 1.32 CPU library, and Microsoft's WebGPU plugin in lib/, for --device webgpu on any GPU. CUDA is not in the zip. There is no Mac zip yet. Mac users can build from source; see docs/macos.md."
+            echo "Each platform has two zips. Take the plain one unless you want WebGPU."
+            echo
+            echo "- \`starlign-<platform>.zip\`: the tool and the official ONNX Runtime 1.32 library. It runs on the CPU, and on NVIDIA cards if you add the CUDA libraries to lib/."
+            echo "- \`starlign-<platform>-webgpu.zip\`: the same, plus Microsoft's WebGPU plugin in lib/, for \`--device webgpu\` on any GPU (about 7 MB more on Linux)."
+            echo
+            echo "There is no Mac zip yet. Mac users can build from source; see docs/macos.md."
             echo
             echo "The speech model is not in the zips. Starlign fetches it when you ask, or you can download it once from the [models release](https://github.com/${GH_REPO}/releases/tag/models) (CC-BY-NC 4.0) and put it in a models folder beside the tool."
             if [ "${#missing[@]}" -gt 0 ]; then

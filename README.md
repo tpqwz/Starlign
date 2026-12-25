@@ -16,7 +16,8 @@ The window holds audiobook-and-EPUB pairs and runs them one after another. The b
 - **The window opens on Wayland.** It used to say "DISPLAY is not set". Both X11 and Wayland work now.
 - **Books in other languages.** Starlign was checked on eleven languages, and all of them line up well. See [Tests](#tests). It reads each book's language from the EPUB. Numbers written as digits are spoken as English words only in English text. The skip rules for contents, copyright, notes, and the like now know those titles in ten more languages.
 - **Any GPU, through WebGPU.** Pick WebGPU in the window, or pass `--device webgpu`. It runs on Vulkan, Direct3D 12, or Metal, so AMD, Intel, and Apple GPUs can help. See [Speed](#speed).
-- **ONNX Runtime 1.32.** The zips now carry ONNX Runtime 1.32 and its WebGPU add-on. The 1.22 that came before could abort on machines with no GPU. If an older ONNX Runtime is found, Starlign stops and says where to get the new one.
+- **Two zips for each system.** The plain zip is the lean one: the tool and ONNX Runtime 1.32, about 20 MB on Linux. The `-webgpu` zip adds Microsoft's WebGPU add-on, for any GPU. The speech model is a separate download, so you take only what you need. See [Downloads](#downloads).
+- **ONNX Runtime 1.32.** The zips now carry ONNX Runtime 1.32. The 1.22 that came before could abort on machines with no GPU. If an older ONNX Runtime is found, Starlign stops and says where to get the new one.
 - **Honest device report.** Starlign said "cuda" on machines where CUDA had failed to load. It now says "cpu" when it runs on the CPU.
 - **Scratch file is safe.** The decoded sound used to go to `/tmp`, which is held in memory on many Linux systems, and a long book could fill it. It now sits beside your output, and it is removed if a run fails.
 - **Use all your cores.** The old cap of 16 threads is gone. New flags `--threads` and `--batch` are on `run` and `emit`. See [Speed](#speed).
@@ -76,7 +77,7 @@ For a machine with no network, or to fetch it only once, the [models release](ht
 The device choice is Auto, CPU, CUDA, or WebGPU:
 
 - **Auto** uses CUDA when that ONNX Runtime add-on loads from the folder beside the tool. Otherwise it uses the CPU.
-- **WebGPU** runs on any GPU through Vulkan, Direct3D 12, or Metal. Its add-on is in the zip. Auto does not pick it, because a software graphics driver can look like a GPU and run far slower than the CPU.
+- **WebGPU** runs on any GPU through Vulkan, Direct3D 12, or Metal. Its add-on is in the `-webgpu` zip. Auto does not pick it, because a software graphics driver can look like a GPU and run far slower than the CPU.
 - CUDA is not in the zip. To add it, take the libraries from the ONNX Runtime 1.32 GPU download.
 
 There are two copies of the net. The fp16 copy (about 630 MB) is the main one and suits a GPU. The fp32 copy (about 1.3 GB) runs twice as fast on a CPU. It sits beside the fp16 copy as `mms-fp32.onnx`. When a run lands on the CPU:
@@ -149,6 +150,18 @@ Measured on 10 minutes of audio, on a Xeon Gold 6240 with 18 cores. Speed is how
 
 WebGPU has so far been run only on lavapipe, a software Vulkan driver that uses the CPU, so its speed there (0.13x) says nothing about a real GPU. What it does show is that the WebGPU path gives the same answers: the letter it ranks first matches the CPU's on 99.2% of sound frames. A GPU uses the fp16 model. Reports from real AMD, Intel, or Apple GPUs are welcome.
 
+## Downloads
+
+Built tools are on the [alpha release](https://github.com/tpqwz/Starlign/releases/tag/alpha), for Linux and Windows. Take what you need:
+
+| File | What is in it | Take it when |
+|---|---|---|
+| `starlign-<system>.zip` | The tool and ONNX Runtime 1.32 | You use the CPU, or an NVIDIA card (add the CUDA libraries to `lib/`) |
+| `starlign-<system>-webgpu.zip` | The same, plus the WebGPU add-on (about 7 MB more on Linux) | You want an AMD, Intel, or Apple GPU |
+| `mms-fp32.onnx`, `mms-fp16.onnx` on the [models release](https://github.com/tpqwz/Starlign/releases/tag/models) | The speech net | You want it without a download at run time. Put it in a `models` folder beside the tool |
+
+The speech model is never in the tool zips, because it is large and its license is non-commercial. See [Speech net](#speech-net).
+
 ## Build
 
 You need Rust, a C compiler, and CMake. CMake builds libopus, the Opus decoder, into the tool. From `starlign/`:
@@ -161,7 +174,7 @@ For your own runs, `cargo build --profile fast` gives an optimized tool that reb
 
 Pull requests are checked with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. Run those first and the check passes.
 
-Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A push to main makes GitHub build Linux and Windows, and attach the zips to the alpha release. There is no Mac zip for now, so Macs build from source. Each zip has ONNX Runtime 1.32 and its WebGPU add-on beside the tool. The speech weights are not in the zip. CUDA is not in the zip.
+Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A push to main makes GitHub build Linux and Windows, and attach the zips to the alpha release. There is no Mac zip for now, so Macs build from source.
 
 This tree holds the source. The built tools are not kept here.
 
