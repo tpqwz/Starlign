@@ -991,6 +991,16 @@ fn id_prefix(href: &str) -> String {
 }
 
 pub fn default_model_path() -> PathBuf {
+    let candidates = model_search_paths();
+    for candidate in &candidates {
+        if candidate.is_file() {
+            return candidate.clone();
+        }
+    }
+    candidates[0].clone()
+}
+
+fn model_search_paths() -> Vec<PathBuf> {
     let mut candidates = vec![
         PathBuf::from("models/mms-fp16.onnx"),
         PathBuf::from("../models/mms-fp16.onnx"),
@@ -1025,12 +1035,7 @@ pub fn default_model_path() -> PathBuf {
             );
         }
     }
-    for candidate in &candidates {
-        if candidate.is_file() {
-            return candidate.clone();
-        }
-    }
-    candidates[0].clone()
+    candidates
 }
 
 pub fn ensure_model(path: &Path, download: bool) -> Result<()> {
@@ -1264,6 +1269,36 @@ mod tests {
         let kept = keep_sentence(&(0..8), &found, &mut prev_end, -2, 2).expect("kept");
         assert!(kept.end_frame < 1100, "{}", kept.end_frame);
         assert!(kept.start_frame < kept.end_frame);
+    }
+
+    #[test]
+    fn windows_model_cache_uses_local_appdata() {
+        let paths = model_search_paths();
+        #[cfg(windows)]
+        {
+            let local = std::env::var_os("LOCALAPPDATA")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("USERPROFILE")
+                        .filter(|value| !value.is_empty())
+                        .map(|profile| PathBuf::from(profile).join("AppData").join("Local"))
+                })
+                .expect("LOCALAPPDATA or USERPROFILE");
+            let cached = local.join("starlign").join("mms-fp16.onnx");
+            assert!(
+                paths.iter().any(|path| path == &cached),
+                "missing {} in {paths:?}",
+                cached.display()
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(
+                paths.iter().any(|path| path.ends_with("mms-fp16.onnx")),
+                "{paths:?}"
+            );
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 name = "starlign"
 version = "0.2.0"
 edition = "2021"
-description = "Alpha. Standalone CTC audiobook aligner. One binary, ONNX Runtime, CUDA when the driver is there."
+description = "Alpha. Align an audiobook to an EPUB on the CPU, WebGPU, or CUDA when those libraries are present."
 license = "MIT"
 authors = ["tpqwz"]
 publish = false

@@ -604,18 +604,9 @@ pub fn ensure_ffmpeg(fetch: bool) -> Result<()> {
     }
     let unpacked = tmp.join("unpacked");
     std::fs::create_dir_all(&unpacked)?;
-    let mut extract = Command::new(host_tool("tar"));
-    extract.arg("-xf").arg(&archive).arg("-C").arg(&unpacked);
-    if url.ends_with(".tar.xz") {
-        if let Some(xz) = working_xz() {
-            extract.arg(format!("--use-compress-program={}", xz.display()));
-        }
-    }
-    let extracted = extract.output().context("running tar")?;
-    if !extracted.status.success() {
-        let err = String::from_utf8_lossy(&extracted.stderr);
+    if let Err(err) = unpack_ffmpeg_archive(&archive, &unpacked, url.ends_with(".tar.xz")) {
         let _ = std::fs::remove_dir_all(&tmp);
-        bail!("could not unpack ffmpeg: {err}");
+        bail!("could not unpack ffmpeg: {err:#}");
     }
     let Some(found) = find_named(&unpacked, ffmpeg_file_name()) else {
         let _ = std::fs::remove_dir_all(&tmp);
@@ -635,6 +626,39 @@ pub fn ensure_ffmpeg(fetch: bool) -> Result<()> {
         bail!("the downloaded ffmpeg does not include libmp3lame");
     }
     crate::say!("saved {}", dest.display());
+    Ok(())
+}
+
+/// Unpack a downloaded ffmpeg archive. Windows builds ship a zip; Git's tar
+/// there does not read zip files, so zip unpacking uses the zip crate.
+fn unpack_ffmpeg_archive(archive: &Path, dest: &Path, tar_xz: bool) -> Result<()> {
+    if archive
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    {
+        return unpack_zip(archive, dest);
+    }
+    let mut extract = Command::new(host_tool("tar"));
+    extract.arg("-xf").arg(archive).arg("-C").arg(dest);
+    if tar_xz {
+        if let Some(xz) = working_xz() {
+            extract.arg(format!("--use-compress-program={}", xz.display()));
+        }
+    }
+    let extracted = extract.output().context("running tar")?;
+    if !extracted.status.success() {
+        let err = String::from_utf8_lossy(&extracted.stderr);
+        bail!("{err}");
+    }
+    Ok(())
+}
+
+fn unpack_zip(archive: &Path, dest: &Path) -> Result<()> {
+    let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+    let mut zip = zip::ZipArchive::new(file).context("reading the ffmpeg zip")?;
+    zip.extract(dest)
+        .with_context(|| format!("unpacking {}", archive.display()))?;
     Ok(())
 }
 
@@ -1721,6 +1745,61 @@ mod tests {
         }
         if Path::new("/usr/bin/xz").is_file() {
             assert_eq!(working_xz().as_deref(), Some(Path::new("/usr/bin/xz")));
+        }
+    }
+
+    #[test]
+    fn ffmpeg_zip_unpacks_a_nested_binary() {
+        let dir = std::env::temp_dir().join(format!("starlign-ffmpeg-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("ffmpeg.zip");
+        {
+            let file = File::create(&archive).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.add_directory("ffmpeg-build/bin/", options).unwrap();
+            zip.start_file("ffmpeg-build/bin/ffmpeg.exe", options)
+                .unwrap();
+            use std::io::Write;
+            zip.write_all(b"fake-ffmpeg").unwrap();
+            zip.finish().unwrap();
+        }
+        let unpacked = dir.join("unpacked");
+        std::fs::create_dir_all(&unpacked).unwrap();
+        unpack_ffmpeg_archive(&archive, &unpacked, false).unwrap();
+        let found = find_named(&unpacked, "ffmpeg.exe").expect("ffmpeg.exe");
+        assert_eq!(std::fs::read(&found).unwrap(), b"fake-ffmpeg");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_ffmpeg_cache_uses_local_appdata() {
+        let path = ffmpeg_cache_path();
+        #[cfg(windows)]
+        {
+            if std::env::var_os("XDG_CACHE_HOME")
+                .filter(|value| !value.is_empty())
+                .is_none()
+            {
+                let local = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+                assert!(
+                    path.starts_with(PathBuf::from(local).join("starlign").join("ffmpeg")),
+                    "{}",
+                    path.display()
+                );
+                assert_eq!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some("ffmpeg.exe")
+                );
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("ffmpeg")
+            );
         }
     }
 
