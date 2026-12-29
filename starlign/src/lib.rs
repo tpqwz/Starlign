@@ -1,8 +1,9 @@
 //! CTC alignment of an EPUB against an audiobook.
 //!
 //! The acoustic model is the ONNX MMS-300M forced aligner (31 Latin letters).
-//! CUDA is used when the ONNX Runtime CUDA provider loads; otherwise the same
-//! binary runs the model on CPU. Between anchors, letters are matched by
+//! CUDA is used when the ONNX Runtime CUDA provider loads; WebGPU runs when
+//! that plugin is present and chosen; otherwise the same binary runs the model
+//! on CPU. Between anchors, letters are matched by
 //! `monotonic_align`. Anchor fitting and the skip rules follow the
 //! MIT-licensed Storyteller aligner (libraries/align).
 

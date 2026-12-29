@@ -12,7 +12,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-const AUDIO_EXTS: &[&str] = &["m4b", "m4a", "mp3", "flac", "ogg", "wav", "aac", "mp4"];
+const AUDIO_EXTS: &[&str] = &[
+    "m4b", "m4a", "mp3", "flac", "ogg", "oga", "opus", "webm", "weba", "wav", "aac", "mp4",
+];
 
 pub fn launch() -> Result<()> {
     let options = eframe::NativeOptions {
@@ -1724,6 +1726,40 @@ fn pipe_to(pipe: Option<impl std::io::Read + Send + 'static>, tx: mpsc::Sender<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_picker_lists_opus_and_webm() {
+        for ext in ["opus", "webm", "ogg", "oga", "weba"] {
+            assert!(AUDIO_EXTS.contains(&ext), "missing {ext} in {AUDIO_EXTS:?}");
+        }
+    }
+
+    #[test]
+    fn settings_live_under_the_platform_config_folder() {
+        let path = settings_path();
+        assert!(
+            path.ends_with(Path::new("starlign").join("ui.txt")),
+            "{}",
+            path.display()
+        );
+        #[cfg(windows)]
+        {
+            let appdata = std::env::var_os("APPDATA").expect("APPDATA");
+            assert!(
+                path.starts_with(PathBuf::from(appdata).join("starlign")),
+                "{}",
+                path.display()
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            let text = path.to_string_lossy();
+            assert!(
+                text.contains(".config") || std::env::var_os("XDG_CONFIG_HOME").is_some(),
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn settings_round_trip_and_ignore_unknown_lines() {

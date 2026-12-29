@@ -94,7 +94,7 @@ An EPUB with the overlay and the sound inside. A report sits beside it and names
 
 ## Tests
 
-Besides the unit tests (60 pass), Starlign is checked against books that already have hand-made timings. The pairs come from [r4victor/synclibrivox](https://github.com/r4victor/synclibrivox), which matches Project Gutenberg texts to LibriVox recordings. A sentence counts as paired when Starlign and the reference start at the same place in the text. The error is how far apart the two start times are.
+Besides the unit tests (66 pass), Starlign is checked against books that already have hand-made timings. The pairs come from [r4victor/synclibrivox](https://github.com/r4victor/synclibrivox), which matches Project Gutenberg texts to LibriVox recordings. A sentence counts as paired when Starlign and the reference start at the same place in the text. The error is how far apart the two start times are.
 
 | Book | Sentences checked | Paired | Typical error (median) | Within 1 s | Worst |
 |---|---|---|---|---|---|
@@ -172,9 +172,9 @@ cargo build --release --locked
 
 For your own runs, `cargo build --profile fast` gives an optimized tool that rebuilds in about 2 seconds after an edit, where a release build takes about 45. It skips the whole-program pass. Alignment runs just as fast, and the speech net runs in ONNX Runtime either way.
 
-Pull requests are checked with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. Run those first and the check passes.
+Pull requests are checked with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` on Linux, and with `cargo test` on Windows. Run those first and the check passes.
 
-Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A push to main makes GitHub build Linux and Windows, and attach the zips to the alpha release. There is no Mac zip for now, so Macs build from source.
+Linux cannot link a Mac build. See [docs/macos.md](docs/macos.md). A Mac has no NVIDIA CUDA; the Apple GPU works through WebGPU. A push to main makes GitHub build Linux and Windows, and attach the zips to the alpha release. There is no Mac zip for now, so Macs build from source.
 
 This tree holds the source. The built tools are not kept here.
 

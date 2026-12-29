@@ -49,3 +49,122 @@ jobs:
         env:
           EPUBCHECK_JAR: ${{ runner.temp }}/epubcheck/epubcheck-5.4.0/epubcheck.jar
         run: cargo test --locked
+
+  windows:
+    name: Windows test
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: starlign
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: starlign
+          key: windows-latest
+      - name: Test
+        run: cargo test --locked
+
+  windows-zip:
+    name: Windows alpha zip smoke
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the published Windows zips
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zips" "$RUNNER_TEMP/plain" "$RUNNER_TEMP/webgpu"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/zips/plain.zip" \
+            https://github.com/tpqwz/Starlign/releases/download/alpha/starlign-x86_64-pc-windows-msvc.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/zips/webgpu.zip" \
+            https://github.com/tpqwz/Starlign/releases/download/alpha/starlign-x86_64-pc-windows-msvc-webgpu.zip
+          python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+            "$RUNNER_TEMP/zips/plain.zip" "$RUNNER_TEMP/plain"
+          python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+            "$RUNNER_TEMP/zips/webgpu.zip" "$RUNNER_TEMP/webgpu"
+          find "$RUNNER_TEMP/plain" "$RUNNER_TEMP/webgpu" -maxdepth 3 -type f | sort
+      - name: Start both zips
+        shell: bash
+        run: |
+          set -euo pipefail
+          plain=$(find "$RUNNER_TEMP/plain" -name starlign.exe | head -n 1)
+          webgpu=$(find "$RUNNER_TEMP/webgpu" -name starlign.exe | head -n 1)
+          test -n "$plain" && test -n "$webgpu"
+          "$plain" --help | tee "$RUNNER_TEMP/plain-help.txt"
+          "$webgpu" --help | tee "$RUNNER_TEMP/webgpu-help.txt"
+          grep -q "Align an EPUB" "$RUNNER_TEMP/plain-help.txt"
+          grep -q "Align an EPUB" "$RUNNER_TEMP/webgpu-help.txt"
+          echo "plain=$plain"
+          echo "webgpu=$webgpu"
+      - name: Fetch a short book
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/book"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/book/book.epub" \
+            https://www.gutenberg.org/cache/epub/71/pg71-images-3.epub
+          curl -fL --retry 3 -o "$RUNNER_TEMP/book/book.mp3" \
+            https://archive.org/download/civil_disobedience_bn_librivox/civildisobedience_01_thoreau_64kb.mp3
+      - name: Download the model and run a short CPU alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          plain=$(find "$RUNNER_TEMP/plain" -name starlign.exe | head -n 1)
+          root=$(dirname "$plain")
+          mkdir -p "$root/models"
+          # Keep the model beside the tool so the published zip's own search path is used.
+          (
+            cd "$root"
+            ./starlign.exe emit \
+              --audiobook "$RUNNER_TEMP/book/book.mp3" \
+              --output "$RUNNER_TEMP/book/short.emissions" \
+              --download \
+              --device cpu \
+              --max-seconds 20 \
+              --threads 2
+          )
+          test -s "$root/models/mms-fp16.onnx" -o -s "$LOCALAPPDATA/starlign/mms-fp16.onnx" -o -s models/mms-fp16.onnx
+          (
+            cd "$root"
+            ./starlign.exe run \
+              --audiobook "$RUNNER_TEMP/book/book.mp3" \
+              --epub "$RUNNER_TEMP/book/book.epub" \
+              --output "$RUNNER_TEMP/book/aligned.epub" \
+              --device cpu \
+              --max-seconds 20 \
+              --threads 2
+          )
+          test -s "$RUNNER_TEMP/book/aligned.epub"
+          ls -lh "$RUNNER_TEMP/book" "$root/models" || true
+      - name: Unpack the Windows ffmpeg zip the way a split does
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          curl -fL --retry 3 -A starlign -o "$RUNNER_TEMP/ffmpeg/ffmpeg.zip" \
+            https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+          python - <<'PY'
+          import os, zipfile, sys
+          archive = os.environ["RUNNER_TEMP"] + "/ffmpeg/ffmpeg.zip"
+          dest = os.environ["RUNNER_TEMP"] + "/ffmpeg/unpacked"
+          zipfile.ZipFile(archive).extractall(dest)
+          found = []
+          for dirpath, _, names in os.walk(dest):
+              if "ffmpeg.exe" in names:
+                  found.append(os.path.join(dirpath, "ffmpeg.exe"))
+          if not found:
+              sys.exit("the Windows ffmpeg zip has no ffmpeg.exe")
+          print("found", found[0], "size", os.path.getsize(found[0]))
+          PY
+          # Git's tar on Windows does not unpack zip files. Record which tar is first.
+          (command -v tar; tar --version || true) | head -n 5
+          if tar -xf "$RUNNER_TEMP/ffmpeg/ffmpeg.zip" -C "$RUNNER_TEMP/ffmpeg" 2>"$RUNNER_TEMP/ffmpeg/tar.err"; then
+            echo "tar unpacked the ffmpeg zip"
+          else
+            echo "tar could not unpack the ffmpeg zip:"
+            cat "$RUNNER_TEMP/ffmpeg/tar.err"
+          fi

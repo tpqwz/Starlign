@@ -137,18 +137,46 @@ mod tests {
         assert_eq!(ort_library_file(), "libonnxruntime.so");
         assert_eq!(cuda_provider_file(), "libonnxruntime_providers_cuda.so");
         assert_eq!(shared_provider_file(), "libonnxruntime_providers_shared.so");
+        assert_eq!(webgpu_provider_file(), "libonnxruntime_providers_webgpu.so");
         assert_eq!(library_search_var(), "LD_LIBRARY_PATH");
         assert_eq!(search_path_sep(), ':');
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_runtime_names_and_search_path() {
+        assert_eq!(ort_library_file(), "onnxruntime.dll");
+        assert_eq!(cuda_provider_file(), "onnxruntime_providers_cuda.dll");
+        assert_eq!(shared_provider_file(), "onnxruntime_providers_shared.dll");
+        assert_eq!(webgpu_provider_file(), "onnxruntime_providers_webgpu.dll");
+        assert_eq!(library_search_var(), "PATH");
+        assert_eq!(search_path_sep(), ';');
     }
 
     #[test]
     fn prepends_library_dir() {
         let dir = Path::new("/opt/starlign/lib");
+        let sep = search_path_sep();
         assert_eq!(prepend_search_path(dir, None), "/opt/starlign/lib");
         assert_eq!(prepend_search_path(dir, Some("")), "/opt/starlign/lib");
         assert_eq!(
             prepend_search_path(dir, Some("/usr/lib")),
-            "/opt/starlign/lib:/usr/lib"
+            format!("/opt/starlign/lib{sep}/usr/lib")
         );
+    }
+
+    #[test]
+    fn finds_the_runtime_library_beside_the_search_dir() {
+        let dir = std::env::temp_dir().join(format!("starlign-runtime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let library = dir.join(ort_library_file());
+        std::fs::write(&library, b"ort").unwrap();
+        assert!(dir.join(ort_library_file()).is_file());
+        let joined = prepend_search_path(&dir, Some("keep-me"));
+        assert!(joined.starts_with(&dir.display().to_string()), "{joined}");
+        assert!(joined.ends_with("keep-me"), "{joined}");
+        assert!(joined.contains(search_path_sep()), "{joined}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
