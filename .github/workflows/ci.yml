@@ -100,15 +100,56 @@ jobs:
           grep -q "Align an EPUB" "$RUNNER_TEMP/webgpu-help.txt"
           echo "plain=$plain"
           echo "webgpu=$webgpu"
-      - name: Fetch a short book
+      - name: Fetch a short matching book
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/book"
-          curl -fL --retry 3 -o "$RUNNER_TEMP/book/book.epub" \
-            https://www.gutenberg.org/cache/epub/71/pg71-images-3.epub
           curl -fL --retry 3 -o "$RUNNER_TEMP/book/book.mp3" \
             https://archive.org/download/civil_disobedience_bn_librivox/civildisobedience_01_thoreau_64kb.mp3
+          # The first 20 s of this LibriVox file speak the title, the author, and
+          # the 1849 line. A full Gutenberg EPUB starts with other front matter,
+          # so a --max-seconds 20 run against that book aligns no chapter.
+          python - <<'PY'
+          import os, zipfile
+          root = os.environ["RUNNER_TEMP"] + "/book/book.epub"
+          files = {
+              "mimetype": b"application/epub+zip",
+              "META-INF/container.xml": b"""<?xml version="1.0"?>
+          <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+          </container>""",
+              "OEBPS/content.opf": b"""<?xml version="1.0" encoding="utf-8"?>
+          <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="en">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="uid">civil-disobedience-clip</dc:identifier>
+          <dc:title>On the Duty of Civil Disobedience</dc:title>
+          <dc:language>en</dc:language>
+          </metadata>
+          <manifest>
+          <item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          </manifest>
+          <spine><itemref idref="c1"/></spine>
+          </package>""",
+              "OEBPS/nav.xhtml": b"""<?xml version="1.0" encoding="utf-8"?>
+          <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>nav</title></head>
+          <body><nav epub:type="toc" id="toc"><ol><li><a href="chapter.xhtml">Chapter</a></li></ol></nav></body></html>""",
+              "OEBPS/chapter.xhtml": b"""<?xml version="1.0" encoding="utf-8"?>
+          <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en"><head><title>Civil Disobedience</title></head>
+          <body>
+          <h1>On the Duty of Civil Disobedience</h1>
+          <p>by Henry David Thoreau</p>
+          <p>1849, original title: Resistance to Civil Government</p>
+          </body></html>""",
+          }
+          with zipfile.ZipFile(root, "w") as zf:
+              zf.writestr("mimetype", files["mimetype"], compress_type=zipfile.ZIP_STORED)
+              for name, data in files.items():
+                  if name != "mimetype":
+                      zf.writestr(name, data)
+          print("wrote", root)
+          PY
       - name: Download the model and run a short CPU alignment
         shell: bash
         run: |
